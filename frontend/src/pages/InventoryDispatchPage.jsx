@@ -2,6 +2,110 @@ import { useState, useEffect, useRef } from 'react';
 import axios from '../api/axios';
 import Swal from 'sweetalert2';
 import ExportModal from '../components/ExportModal';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, History, PackageCheck } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+
+const THAI_MONTHS = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+];
+
+const getBangkokCurrentMonth = () =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+  }).format(new Date());
+
+const getDefaultBackdateMonth = () => {
+  const curr = getBangkokCurrentMonth();
+  const [y, m] = curr.split('-').map(Number);
+  if (m === 1) return `${y - 1}-12`;
+  return `${y}-${String(m - 1).padStart(2, '0')}`;
+};
+
+const formatThaiMonth = (ym) => {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || '';
+  const [y, m] = ym.split('-').map(Number);
+  return `${THAI_MONTHS[m - 1]} ${y + 543}`;
+};
+
+function BackdateMonthPicker({ value, onChange, maxMonth }) {
+  const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(Number(value.slice(0, 4)));
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setYear(Number(value.slice(0, 4)));
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="เลือกเดือนที่เบิกย้อนหลัง"
+          className="flex min-h-11 items-center justify-between gap-3 rounded-xl border-2 border-amber-300 bg-white px-4 py-2 text-sm font-black text-[#1F2937] shadow-sm transition-all hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        >
+          <CalendarDays size={18} className="text-amber-600 shrink-0" />
+          <span className="whitespace-nowrap">{formatThaiMonth(value)}</span>
+          <ChevronDown size={16} className="text-[#6B7280] shrink-0" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 border-[#E5E7EB] bg-white p-3 shadow-xl rounded-2xl">
+        <div className="mb-3 flex items-center justify-between">
+          <button
+            type="button"
+            aria-label="ปีก่อนหน้า"
+            disabled={year <= 2020}
+            onClick={() => setYear(year - 1)}
+            className="rounded-lg p-2 hover:bg-amber-50 disabled:opacity-30"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <span className="font-black text-sm text-[#1F2937]">พ.ศ. {year + 543}</span>
+          <button
+            type="button"
+            aria-label="ปีถัดไป"
+            disabled={year >= Number(maxMonth.slice(0, 4))}
+            onClick={() => setYear(year + 1)}
+            className="rounded-lg p-2 hover:bg-amber-50 disabled:opacity-30"
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {THAI_MONTHS.map((name, idx) => {
+            const ym = `${year}-${String(idx + 1).padStart(2, '0')}`;
+            const isSelected = ym === value;
+            const isFuture = ym > maxMonth;
+            return (
+              <button
+                key={ym}
+                type="button"
+                disabled={isFuture}
+                onClick={() => {
+                  onChange(ym);
+                  setOpen(false);
+                }}
+                className={`rounded-xl px-2 py-2 text-xs font-bold transition-all ${
+                  isSelected
+                    ? 'bg-amber-500 text-white shadow-sm'
+                    : isFuture
+                      ? 'text-gray-300 cursor-not-allowed'
+                      : 'text-[#374151] hover:bg-amber-50 hover:text-amber-800'
+                }`}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 // ── Team colour palette ──────────────────────────────────────────────────────
 const TEAM_COLORS = [
@@ -548,6 +652,8 @@ export default function InventoryDispatchPage() {
   const [snInput, setSnInput] = useState('');
   const [users, setUsers] = useState([]);
   const [selectedUserId, setSelectedUserId] = useState('');
+  const [dispatchMode, setDispatchMode] = useState('normal');
+  const [backdateMonth, setBackdateMonth] = useState(getDefaultBackdateMonth);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showStockModal, setShowStockModal] = useState(false);
   const snInputRef = useRef(null);
@@ -623,12 +729,19 @@ export default function InventoryDispatchPage() {
       return;
     }
     const selectedUser = users.find(u => u.id === parseInt(selectedUserId));
+    const isBackdated = dispatchMode === 'backdated';
+    const thaiBackdateMonth = isBackdated ? formatThaiMonth(backdateMonth) : '';
     const result = await Swal.fire({
-      title: 'ยืนยันการเบิกสินค้า?',
+      title: isBackdated ? 'ยืนยันการเบิกสินค้าย้อนหลัง?' : 'ยืนยันการเบิกสินค้า?',
       html: `
         <div class="text-left font-sans space-y-2 mb-4 p-5 rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] text-sm">
           <p><strong class="text-[#1F2937] text-base">ผู้เบิกรับ:</strong> <span class="font-bold">${selectedUser.full_name}</span>
           <br/><span class="text-xs font-bold text-[#6B7280] bg-white px-2 py-1 rounded-md border border-[#E5E7EB] inline-block mt-1">ทีม: ${selectedUser.team_name || 'ไม่มีทีม'}</span></p>
+          ${isBackdated ? `
+          <div class="h-px bg-[#E5E7EB] my-2"></div>
+          <p><strong class="text-[#1F2937] text-base">เดือนที่บันทึกยอด:</strong>
+          <span class="font-black text-amber-700 bg-amber-100 px-3 py-1 rounded-xl border border-amber-300 inline-block">${thaiBackdateMonth}</span></p>
+          ` : ''}
           <div class="h-px bg-[#E5E7EB] my-2"></div>
           <p><strong class="text-[#1F2937] text-base">จำนวนรวม:</strong>
           <span class="font-black text-[#A3E635] text-lg bg-white px-3 py-1 rounded-xl shadow-sm border border-[#E5E7EB]">${stagedItems.length} รายการ</span></p>
@@ -638,14 +751,18 @@ export default function InventoryDispatchPage() {
       showCancelButton: true,
       confirmButtonColor: '#1F2937',
       cancelButtonColor: '#9CA3AF',
-      confirmButtonText: 'ยืนยันการเบิก',
+      confirmButtonText: isBackdated ? 'ยืนยันเบิกย้อนหลัง' : 'ยืนยันการเบิก',
       cancelButtonText: 'ยกเลิก',
       customClass: { popup: 'rounded-3xl' }
     });
     if (!result.isConfirmed) return;
     setLoading(true);
     try {
-      const payload = { target_user_id: selectedUser.id, items: stagedItems.map(item => ({ id: item.id, quantity_to_dispatch: item.quantity })) };
+      const payload = {
+        target_user_id: selectedUser.id,
+        items: stagedItems.map(item => ({ id: item.id, quantity_to_dispatch: item.quantity })),
+        ...(isBackdated ? { dispatch_month: backdateMonth } : {}),
+      };
       const res = await axios.post('/inventory/dispatch', payload);
       Swal.fire({ icon: 'success', title: 'เบิกสินค้าเรียบร้อย!', text: res.data.message, confirmButtonColor: '#1F2937', customClass: { popup: 'rounded-3xl' } });
       setStagedItems([]);
@@ -658,8 +775,63 @@ export default function InventoryDispatchPage() {
     }
   };
 
+  const maxMonth = getBangkokCurrentMonth();
+
   return (
-    <div>
+    <div className="space-y-6">
+      {/* ── Dispatch Mode Bar (Normal vs Backdated Month) ── */}
+      <div className={`rounded-3xl border p-4 sm:p-5 shadow-sm transition-colors ${
+        dispatchMode === 'backdated'
+          ? 'bg-amber-50/80 border-amber-200'
+          : 'bg-white border-[#E5E7EB]'
+      }`}>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-2 bg-[#F3F4F6] p-1.5 rounded-2xl w-full md:w-auto">
+            <button
+              type="button"
+              onClick={() => setDispatchMode('normal')}
+              className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-black transition-all ${
+                dispatchMode === 'normal'
+                  ? 'bg-white text-[#1F2937] shadow-sm'
+                  : 'text-[#6B7280] hover:text-[#1F2937]'
+              }`}
+            >
+              <PackageCheck size={18} className={dispatchMode === 'normal' ? 'text-[#84CC16]' : ''} />
+              เบิกปกติ (วันนี้)
+            </button>
+            <button
+              type="button"
+              onClick={() => setDispatchMode('backdated')}
+              className={`flex-1 md:flex-none flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-black transition-all ${
+                dispatchMode === 'backdated'
+                  ? 'bg-amber-500 text-white shadow-sm'
+                  : 'text-[#6B7280] hover:text-[#1F2937]'
+              }`}
+            >
+              <History size={18} />
+              เบิกของย้อนหลัง (เลือกเดือน)
+            </button>
+          </div>
+
+          {dispatchMode === 'backdated' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl">
+                บันทึกยอดเบิกเข้าเดือน:
+              </span>
+              <BackdateMonthPicker
+                value={backdateMonth}
+                onChange={setBackdateMonth}
+                maxMonth={maxMonth}
+              />
+            </div>
+          ) : (
+            <p className="text-xs font-bold text-[#6B7280]">
+              บันทึกการเบิกสินค้าตามวันและเวลาปัจจุบัน
+            </p>
+          )}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
         {/* ── Left: Scanner + Picker ── */}
@@ -752,12 +924,16 @@ export default function InventoryDispatchPage() {
             <button
               onClick={handleDispatch}
               disabled={loading || stagedItems.length === 0 || !selectedUserId}
-              className="bg-[#A3E635] hover:bg-[#84CC16] text-[#1F2937] font-black px-6 py-3.5 rounded-2xl disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed shadow-[0_4px_15px_rgba(163,230,53,0.3)] disabled:shadow-none transition-all flex items-center gap-2 active:scale-95"
+              className={`${
+                dispatchMode === 'backdated'
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-[0_4px_15px_rgba(245,158,11,0.3)]'
+                  : 'bg-[#A3E635] hover:bg-[#84CC16] text-[#1F2937] shadow-[0_4px_15px_rgba(163,230,53,0.3)]'
+              } font-black px-6 py-3.5 rounded-2xl disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed disabled:shadow-none transition-all flex items-center gap-2 active:scale-95`}
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
               </svg>
-              ยืนยันเบิกสินค้า
+              {dispatchMode === 'backdated' ? `ยืนยันเบิกย้อนหลัง (${formatThaiMonth(backdateMonth)})` : 'ยืนยันเบิกสินค้า'}
             </button>
           </div>
 

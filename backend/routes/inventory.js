@@ -994,11 +994,74 @@ router.get('/search-sn/:sn', auth, requireRole(ADMIN_ROLES), async (req, res) =>
 
 // ── POST /api/inventory/dispatch ──
 // No-SN items: if the tech already has the same model in bag, add quantity into that row.
+const THAI_MONTHS_SHORT = [
+  'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+  'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
+];
+
+function getBangkokNowParts() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    currentMonth: `${map.year}-${map.month}`,
+    time: `${hour}:${map.minute}:${map.second}`,
+  };
+}
+
+function resolveDispatchMonth(dispatchMonth) {
+  if (dispatchMonth === undefined || dispatchMonth === null || String(dispatchMonth).trim() === '') {
+    return { isBackdated: false, timestamp: null, label: null };
+  }
+  const normalized = String(dispatchMonth).trim();
+  if (!/^(20\d{2})-(0[1-9]|1[0-2])$/.test(normalized)) {
+    const err = new Error('รูปแบบเดือนไม่ถูกต้อง (ต้องเป็น YYYY-MM)');
+    err.status = 400;
+    throw err;
+  }
+  const now = getBangkokNowParts();
+  if (normalized > now.currentMonth) {
+    const err = new Error('ไม่สามารถเบิกย้อนหลังเป็นเดือนในอนาคตได้');
+    err.status = 400;
+    throw err;
+  }
+  if (normalized === now.currentMonth) {
+    return { isBackdated: false, timestamp: null, label: null };
+  }
+  const [year, monthNum] = normalized.split('-').map(Number);
+  const daysInMonth = new Date(year, monthNum, 0).getDate();
+  const clampedDay = String(Math.min(now.day, daysInMonth)).padStart(2, '0');
+  const timestamp = `${normalized}-${clampedDay} ${now.time}`;
+  const label = `${THAI_MONTHS_SHORT[monthNum - 1]} ${year + 543}`;
+  return { isBackdated: true, timestamp, label };
+}
+
 router.post('/dispatch', auth, requireRole(ADMIN_ROLES), async (req, res) => {
-  const { items, target_user_id } = req.body;
+  const { items, target_user_id, dispatch_month } = req.body;
   if (!items || !items.length || !target_user_id) {
     return res.status(400).json({ error: 'Missing required data (items or target_user_id)' });
   }
+
+  let backdateInfo;
+  try {
+    backdateInfo = resolveDispatchMonth(dispatch_month);
+  } catch (validationErr) {
+    return res.status(validationErr.status || 400).json({ error: validationErr.message });
+  }
+  const { isBackdated, timestamp: dispatchTimestamp, label: backdateLabel } = backdateInfo;
+  const backdateNote = isBackdated ? `เบิกย้อนหลัง (${backdateLabel})` : null;
 
   const conn = await pool.getConnection();
   try {
@@ -1072,23 +1135,35 @@ router.post('/dispatch', auth, requireRole(ADMIN_ROLES), async (req, res) => {
             );
           }
           const addQty = dispatchQty + extraFromDupes;
-          await conn.query(
-            `UPDATE inventory_items
-             SET quantity = quantity + ?, team_id = COALESCE(?, team_id), dispatched_at = NOW()
-             WHERE id = ?`,
-            [addQty, team_id, keepId]
-          );
-          await conn.query(
-            `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note)
-             VALUES (?, ?, ?, 'dispatch', ?, ?)`,
-            [
-              keepId,
-              adminId,
-              target_user_id,
-              dispatchQty,
-              `รวมเข้าของเดิมในกระเป๋า (+${dispatchQty}${extraFromDupes ? `, รวมแถวซ้ำ +${extraFromDupes}` : ''})`,
-            ]
-          );
+          if (isBackdated) {
+            await conn.query(
+              `UPDATE inventory_items
+               SET quantity = quantity + ?, team_id = COALESCE(?, team_id), dispatched_at = GREATEST(COALESCE(dispatched_at, ?), ?)
+               WHERE id = ?`,
+              [addQty, team_id, dispatchTimestamp, dispatchTimestamp, keepId]
+            );
+          } else {
+            await conn.query(
+              `UPDATE inventory_items
+               SET quantity = quantity + ?, team_id = COALESCE(?, team_id), dispatched_at = NOW()
+               WHERE id = ?`,
+              [addQty, team_id, keepId]
+            );
+          }
+          const mergeLogNote = `รวมเข้าของเดิมในกระเป๋า (+${dispatchQty}${extraFromDupes ? `, รวมแถวซ้ำ +${extraFromDupes}` : ''})${backdateNote ? ` · ${backdateNote}` : ''}`;
+          if (isBackdated) {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note, created_at)
+               VALUES (?, ?, ?, 'dispatch', ?, ?, ?)`,
+              [keepId, adminId, target_user_id, dispatchQty, mergeLogNote, dispatchTimestamp]
+            );
+          } else {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note)
+               VALUES (?, ?, ?, 'dispatch', ?, ?)`,
+              [keepId, adminId, target_user_id, dispatchQty, mergeLogNote]
+            );
+          }
           const [[after]] = await conn.query(
             'SELECT quantity FROM inventory_items WHERE id = ?',
             [keepId]
@@ -1103,29 +1178,57 @@ router.post('/dispatch', auth, requireRole(ADMIN_ROLES), async (req, res) => {
             [dispatchQty, item.id]
           );
           const splitSn = `${dbItem.sn || 'NOSN'}-D-${Date.now().toString().slice(-6)}`;
-          const [insertRes] = await conn.query(
-            `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
-             VALUES (?, ?, ?, 'dispatched', ?, ?, NOW())`,
-            [dbItem.model_id, splitSn, dispatchQty, target_user_id, team_id]
-          );
-          await conn.query(
-            `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
-             VALUES (?, ?, ?, 'dispatch', ?)`,
-            [insertRes.insertId, adminId, target_user_id, dispatchQty]
-          );
+          const [insertRes] = isBackdated
+            ? await conn.query(
+                `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
+                 VALUES (?, ?, ?, 'dispatched', ?, ?, ?)`,
+                [dbItem.model_id, splitSn, dispatchQty, target_user_id, team_id, dispatchTimestamp]
+              )
+            : await conn.query(
+                `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
+                 VALUES (?, ?, ?, 'dispatched', ?, ?, NOW())`,
+                [dbItem.model_id, splitSn, dispatchQty, target_user_id, team_id]
+              );
+          if (isBackdated) {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note, created_at)
+               VALUES (?, ?, ?, 'dispatch', ?, ?, ?)`,
+              [insertRes.insertId, adminId, target_user_id, dispatchQty, backdateNote, dispatchTimestamp]
+            );
+          } else {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
+               VALUES (?, ?, ?, 'dispatch', ?)`,
+              [insertRes.insertId, adminId, target_user_id, dispatchQty]
+            );
+          }
         } else {
           // First time — whole stock row becomes the bag row (keeps unique SN)
-          await conn.query(
-            `UPDATE inventory_items
-             SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = NOW()
-             WHERE id = ?`,
-            [target_user_id, team_id, item.id]
-          );
-          await conn.query(
-            `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
-             VALUES (?, ?, ?, 'dispatch', ?)`,
-            [item.id, adminId, target_user_id, dispatchQty]
-          );
+          if (isBackdated) {
+            await conn.query(
+              `UPDATE inventory_items
+               SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = ?
+               WHERE id = ?`,
+              [target_user_id, team_id, dispatchTimestamp, item.id]
+            );
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note, created_at)
+               VALUES (?, ?, ?, 'dispatch', ?, ?, ?)`,
+              [item.id, adminId, target_user_id, dispatchQty, backdateNote, dispatchTimestamp]
+            );
+          } else {
+            await conn.query(
+              `UPDATE inventory_items
+               SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = NOW()
+               WHERE id = ?`,
+              [target_user_id, team_id, item.id]
+            );
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
+               VALUES (?, ?, ?, 'dispatch', ?)`,
+              [item.id, adminId, target_user_id, dispatchQty]
+            );
+          }
         }
       } else {
         // SN items — keep separate rows (unique SN)
@@ -1134,28 +1237,56 @@ router.post('/dispatch', auth, requireRole(ADMIN_ROLES), async (req, res) => {
             'UPDATE inventory_items SET quantity = quantity - ? WHERE id = ?',
             [dispatchQty, item.id]
           );
-          const [insertRes] = await conn.query(
-            `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
-             VALUES (?, ?, ?, 'dispatched', ?, ?, NOW())`,
-            [dbItem.model_id, dbItem.sn, dispatchQty, target_user_id, team_id]
-          );
-          await conn.query(
-            `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
-             VALUES (?, ?, ?, 'dispatch', ?)`,
-            [insertRes.insertId, adminId, target_user_id, dispatchQty]
-          );
+          const [insertRes] = isBackdated
+            ? await conn.query(
+                `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
+                 VALUES (?, ?, ?, 'dispatched', ?, ?, ?)`,
+                [dbItem.model_id, dbItem.sn, dispatchQty, target_user_id, team_id, dispatchTimestamp]
+              )
+            : await conn.query(
+                `INSERT INTO inventory_items (model_id, sn, quantity, status, owner_id, team_id, dispatched_at)
+                 VALUES (?, ?, ?, 'dispatched', ?, ?, NOW())`,
+                [dbItem.model_id, dbItem.sn, dispatchQty, target_user_id, team_id]
+              );
+          if (isBackdated) {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note, created_at)
+               VALUES (?, ?, ?, 'dispatch', ?, ?, ?)`,
+              [insertRes.insertId, adminId, target_user_id, dispatchQty, backdateNote, dispatchTimestamp]
+            );
+          } else {
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
+               VALUES (?, ?, ?, 'dispatch', ?)`,
+              [insertRes.insertId, adminId, target_user_id, dispatchQty]
+            );
+          }
         } else {
-          await conn.query(
-            `UPDATE inventory_items
-             SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = NOW()
-             WHERE id = ?`,
-            [target_user_id, team_id, item.id]
-          );
-          await conn.query(
-            `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
-             VALUES (?, ?, ?, 'dispatch', ?)`,
-            [item.id, adminId, target_user_id, dispatchQty]
-          );
+          if (isBackdated) {
+            await conn.query(
+              `UPDATE inventory_items
+               SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = ?
+               WHERE id = ?`,
+              [target_user_id, team_id, dispatchTimestamp, item.id]
+            );
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity, note, created_at)
+               VALUES (?, ?, ?, 'dispatch', ?, ?, ?)`,
+              [item.id, adminId, target_user_id, dispatchQty, backdateNote, dispatchTimestamp]
+            );
+          } else {
+            await conn.query(
+              `UPDATE inventory_items
+               SET status = 'dispatched', owner_id = ?, team_id = ?, dispatched_at = NOW()
+               WHERE id = ?`,
+              [target_user_id, team_id, item.id]
+            );
+            await conn.query(
+              `INSERT INTO inventory_logs (item_id, from_user_id, to_user_id, action, quantity)
+               VALUES (?, ?, ?, 'dispatch', ?)`,
+              [item.id, adminId, target_user_id, dispatchQty]
+            );
+          }
         }
       }
 
@@ -1184,8 +1315,11 @@ router.post('/dispatch', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 
     res.json({
       message: `เบิกสำเร็จ ${dispatchedCount} รายการ` +
+        (isBackdated ? ` (เบิกย้อนหลัง ${backdateLabel})` : '') +
         (mergeNotes.length ? ` · รวมของเดิม: ${mergeNotes.join(', ')}` : ''),
       dispatchedCount,
+      isBackdated,
+      dispatchMonth: isBackdated ? String(dispatch_month).trim() : null,
       merged: mergeNotes,
     });
   } catch (err) {
