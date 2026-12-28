@@ -1,21 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import { useAuth } from '../context/AuthContext';
-import api from '../api/axios';
-import NotificationBell from '../components/NotificationBell';
 import ThemeToggle from '../components/ThemeToggle';
 import { useBranding } from '../context/BrandingContext';
 import { getImageUrl } from '../utils/imageUtils';
 import ManualModal from '../components/ManualModal';
 import ManualHelpButton from '../components/ManualHelpButton';
-import { AdminContactButton } from '../components/dashboards/SharedComponents';
-
-import SuperAdminSection from '../components/dashboards/SuperAdminSection';
-import AdminSection from '../components/dashboards/AdminSection';
-import SalesSection from '../components/dashboards/SalesSection';
-import TechSection from '../components/dashboards/TechSection';
-import MaTechSection from '../components/dashboards/MaTechSection';
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -24,195 +15,207 @@ function getGreeting() {
   return 'สวัสดีตอนเย็น';
 }
 
+const NAV_CARDS = [
+  {
+    key: 'inventory',
+    path: '/inventory',
+    title: 'ระบบคลังสินค้า',
+    desc: 'สต๊อก, นำเข้า, เบิกจ่าย (รวมเบิกย้อนหลัง), คืนของ, สรุปรายเดือน & Export Excel',
+    badge: 'หลัก',
+    accent: 'from-[#A3E635] to-[#65a30d]',
+    iconBg: 'bg-[#A3E635]/20 text-[#4D7C0F]',
+    icon: (
+      <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+      </svg>
+    ),
+  },
+  {
+    key: 'bag',
+    path: '/bag',
+    title: 'กระเป๋าช่าง',
+    desc: 'ตรวจสอบว่าแอดมินเบิกอุปกรณ์อะไรให้ช่างแต่ละคน พร้อมประวัติการเบิก/โอน/คืน',
+    badge: 'ติดตามอุปกรณ์',
+    accent: 'from-amber-500 to-orange-500',
+    iconBg: 'bg-amber-100 text-amber-700',
+    icon: (
+      <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 10-7.5 0v4.5m11.356-1.993l1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 01-1.12-1.243l1.264-12A1.125 1.125 0 015.513 7.5h12.974c.576 0 1.059.435 1.119 1.007z" />
+      </svg>
+    ),
+  },
+  {
+    key: 'users',
+    path: '/users',
+    title: 'รายชื่อช่าง / จัดการผู้ใช้',
+    desc: 'รายชื่อช่างและทีม (ไม่ต้องเข้าระบบ) พร้อมจัดการบัญชีผู้ดูแลระบบ',
+    badge: 'ทีม & ผู้ใช้',
+    accent: 'from-sky-500 to-blue-600',
+    iconBg: 'bg-sky-100 text-sky-700',
+    icon: (
+      <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
+      </svg>
+    ),
+  },
+  {
+    key: 'customers',
+    path: '/customers',
+    title: 'ข้อมูลลูกค้า',
+    desc: 'ตรวจสอบและค้นหารายชื่อลูกค้าในระบบ',
+    badge: 'ลูกค้า',
+    accent: 'from-emerald-500 to-teal-600',
+    iconBg: 'bg-emerald-100 text-emerald-700',
+    icon: (
+      <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+      </svg>
+    ),
+  },
+];
+
 export default function UnifiedDashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showManualModal, setShowManualModal] = useState(false);
-  const [announcements, setAnnouncements] = useState([]);
   const { branding } = useBranding();
 
   const userRoles = user?.roles || (user?.role ? [user.role] : []);
-
   const isSuperAdmin = userRoles.includes('super_admin');
-  const isAdmin      = userRoles.includes('admin') && !isSuperAdmin;
-  const isSales      = userRoles.includes('sales');
-  // Include contractors so multi-role users see both job sections
-  const isTech       = userRoles.some((r) =>
-    ['technician', 'office_technician', 'contractor_office'].includes(r)
-  );
-  const isMaTech     = userRoles.some((r) =>
-    ['ma_technician', 'contractor_ma'].includes(r)
-  );
-
-  useEffect(() => {
-    api.get('/announcements/active')
-      .then(res => setAnnouncements(res.data))
-      .catch(err => console.error('Failed to load announcements', err));
-  }, []);
-
-  const firstName  = user?.full_name?.split(' ')[0] || 'ผู้ใช้งาน';
-  const greeting   = getGreeting();
-  const todayDate  = new Date().toLocaleDateString('th-TH', {
-    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  const firstName = user?.full_name?.split(' ')[0] || 'ผู้ดูแลระบบ';
+  const greeting = getGreeting();
+  const todayDate = new Date().toLocaleDateString('th-TH', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
   });
-
-  // Role label for hero — prefer showing both when multi-role contractor/tech
-  const roleLabel = isSuperAdmin ? 'Super Admin'
-    : isAdmin ? 'Admin'
-    : (isTech && isMaTech)
-      ? (userRoles.includes('contractor_office') || userRoles.includes('contractor_ma')
-          ? 'รับเหมา (ติดตั้ง+MA)'
-          : 'ช่าง Office + MA')
-    : userRoles.includes('contractor_office') ? 'รับเหมาติดตั้ง'
-    : userRoles.includes('contractor_ma') ? 'รับเหมา MA'
-    : isMaTech ? 'ช่าง MA'
-    : isTech ? 'ช่าง Office'
-    : isSales ? 'เซล'
-    : 'ผู้ใช้งาน';
+  const roleLabel = isSuperAdmin ? 'Super Admin' : 'Admin';
 
   return (
     <div className="flex h-dvh font-sans overflow-hidden bg-[#F3F4F6] dark:bg-slate-900">
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} activeKey="dashboard" />
+      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} activeKey="home" />
 
-      <div className="flex-1 flex flex-col min-w-0 md:ml-[280px] overflow-hidden">
-
+      <div className="flex-1 flex flex-col min-w-0 md:ml-[var(--sidebar-width)] transition-[margin] duration-300 ease-out overflow-hidden">
         {/* ── Header ── */}
-        <header className="sticky top-0 z-30 flex items-center gap-3 px-4 h-14 bg-white dark:bg-slate-800 border-b border-[#E5E7EB] dark:border-slate-700 shrink-0"
-          style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
-          {/* Mobile hamburger */}
+        <header
+          className="sticky top-0 z-30 flex items-center gap-3 px-4 h-14 bg-white dark:bg-slate-800 border-b border-[#E5E7EB] dark:border-slate-700 shrink-0"
+          style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}
+        >
           <button
             onClick={() => setSidebarOpen(true)}
             className="md:hidden flex flex-col items-center justify-center gap-[5px] w-9 h-9 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#F3F4F6] transition-colors active:scale-95"
+            aria-label="เปิดเมนู"
           >
             <span className="block w-[16px] h-[2px] rounded-full bg-[#374151]" />
             <span className="block w-[16px] h-[2px] rounded-full bg-[#374151]" />
             <span className="block w-[16px] h-[2px] rounded-full bg-[#374151]" />
           </button>
 
-          <div className="flex-1 flex items-center gap-2">
-            {/* Branding logo */}
+          <div className="flex-1 flex items-center gap-2 min-w-0">
             {branding?.website_logo ? (
-              <img src={getImageUrl(branding.website_logo, 'branding')} alt="Logo" className="w-7 h-7 object-contain rounded-lg" />
+              <img src={getImageUrl(branding.website_logo, 'branding')} alt="Logo" className="w-7 h-7 object-contain rounded-lg shrink-0" />
             ) : (
-              <div className="w-7 h-7 rounded-lg flex items-center justify-center"
-                style={{ background: 'linear-gradient(135deg, #A3E635, #65a30d)' }}>
+              <div
+                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                style={{ background: 'linear-gradient(135deg, #A3E635, #65a30d)' }}
+              >
                 <svg className="w-4 h-4 text-[#1F2937]" viewBox="0 0 24 24" fill="none">
-                  <path d="M12 18a1 1 0 100-2 1 1 0 000 2z" fill="currentColor"/>
-                  <path d="M8.5 14.5a5 5 0 017 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                  <path d="M5.5 11.5a9 9 0 0113 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                  <path d="M12 18a1 1 0 100-2 1 1 0 000 2z" fill="currentColor" />
+                  <path d="M8.5 14.5a5 5 0 017 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  <path d="M5.5 11.5a9 9 0 0113 0" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                 </svg>
               </div>
             )}
-            <h2 className="text-[#1F2937] dark:text-slate-100 font-bold text-base hidden sm:block">ภาพรวมระบบ</h2>
+            <h2 className="text-[#1F2937] dark:text-slate-100 font-bold text-base truncate">
+              แดชบอร์ดจัดการคลังสินค้า
+            </h2>
           </div>
 
-          {/* Refresh */}
-          {(isTech || isMaTech) && (
-            <AdminContactButton
-              phone={branding?.admin_phone}
-              lineId={branding?.admin_line}
-              compact
-            />
-          )}
-
-          <button
-            onClick={() => window.location.reload()}
-            className="flex items-center gap-1.5 text-xs text-[#65a30d] hover:text-[#1F2937] font-semibold bg-[#F3F4F6] dark:bg-slate-700 hover:bg-[#A3E635]/15 px-3 py-1.5 rounded-lg border border-[#E5E7EB] dark:border-slate-600 hover:border-[#A3E635]/40 transition-all"
-          >
-            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            รีเฟรช
-          </button>
-
           <ManualHelpButton onClick={() => setShowManualModal(true)} />
-
           <ThemeToggle />
-          <NotificationBell />
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
-          <div className="max-w-7xl mx-auto w-full space-y-6">
-
+        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
+          <div className="max-w-6xl mx-auto w-full space-y-6">
             {/* ── Hero Greeting Banner ── */}
-            <div className="relative overflow-hidden rounded-2xl p-6 md:p-8"
-              style={{ background: 'linear-gradient(135deg, #1F2937 0%, #374151 50%, #1a2535 100%)' }}>
-              {/* Lime accent line top */}
+            <div
+              className="relative overflow-hidden rounded-2xl p-6 md:p-8"
+              style={{ background: 'linear-gradient(135deg, #1F2937 0%, #374151 50%, #1a2535 100%)' }}
+            >
               <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-[#A3E635] to-transparent opacity-90" />
-
-              {/* Decorative circles */}
               <div className="absolute -right-8 -top-8 w-40 h-40 rounded-full border border-[#A3E635]/15" />
               <div className="absolute right-20 bottom-0 translate-y-1/2 w-24 h-24 rounded-full border border-[#A3E635]/10" />
-              <div className="absolute right-4 top-1/2 -translate-y-1/2 hidden md:block">
-                <svg className="w-28 h-28 text-[#A3E635]/8" viewBox="0 0 48 48" fill="none">
-                  <path d="M24 36a2 2 0 100-4 2 2 0 000 4z" fill="currentColor"/>
-                  <path d="M17.1 29.1a9.9 9.9 0 0113.8 0" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"/>
-                  <path d="M11.3 23.3a17.9 17.9 0 0125.4 0" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"/>
-                  <path d="M5.5 17.5a26 26 0 0137 0" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"/>
-                </svg>
-              </div>
 
               <div className="relative z-10">
-                <div className="flex items-center gap-2 mb-2">
+                <div className="flex items-center flex-wrap gap-2 mb-2">
                   <span className="text-[10px] font-bold text-[#A3E635] bg-[#A3E635]/10 border border-[#A3E635]/25 px-2.5 py-1 rounded-full tracking-widest uppercase">
                     {roleLabel}
                   </span>
                   <span className="text-[#9CA3AF] text-xs">{todayDate}</span>
                 </div>
                 <h1 className="text-white text-2xl md:text-3xl font-black leading-snug">
-                  {greeting},{' '}
-                  <span className="text-[#A3E635]">{firstName}</span>
-                  {' '}👋
+                  {greeting}, <span className="text-[#A3E635]">{firstName}</span>
                 </h1>
-                <p className="text-[#9CA3AF] text-sm mt-2">ยอดรวมงานและบันทึกต่างๆ ประจำวันนี้</p>
+                <p className="text-[#9CA3AF] text-sm mt-2">
+                  เลือกเมนูเพื่อจัดการคลังสินค้า รายชื่อช่าง และข้อมูลลูกค้า
+                </p>
               </div>
             </div>
 
-            {/* ── Global Announcements (non-admin roles) ── */}
-            {(!isSuperAdmin && !isAdmin) && announcements.length > 0 && (
-              <div className="space-y-3">
-                <h3 className="text-[#1F2937] dark:text-slate-100 font-bold text-sm flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-sm shadow-md shadow-amber-500/20">📢</div>
-                  ประกาศจากบริษัท
-                </h3>
-                {announcements.map(ann => {
-                  const styles = {
-                    danger:  { bg: 'bg-red-50',     border: 'border-red-200',     title: 'text-red-800',     msg: 'text-red-700',     icon: '🚨' },
-                    warning: { bg: 'bg-amber-50',   border: 'border-amber-200',   title: 'text-amber-800',   msg: 'text-amber-700',   icon: '⚠️' },
-                    success: { bg: 'bg-emerald-50', border: 'border-emerald-200', title: 'text-emerald-800', msg: 'text-emerald-700', icon: '✅' },
-                  }[ann.type] || { bg: 'bg-blue-50', border: 'border-blue-200', title: 'text-blue-800', msg: 'text-blue-700', icon: '📋' };
-                  return (
-                    <div key={ann.id} className={`p-4 rounded-xl border ${styles.bg} ${styles.border} flex gap-3 shadow-sm`}>
-                      <div className="text-xl shrink-0 mt-0.5">{styles.icon}</div>
-                      <div>
-                        <h4 className={`font-bold text-sm ${styles.title}`}>{ann.title}</h4>
-                        <p className={`text-sm mt-1 whitespace-pre-wrap ${styles.msg}`}>{ann.message}</p>
+            {/* ── Navigation Cards ── */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {NAV_CARDS.map((card) => (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => navigate(card.path)}
+                  className="group relative text-left bg-white dark:bg-slate-800 rounded-2xl border border-[#E5E7EB] dark:border-slate-700 p-6 shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all flex flex-col justify-between overflow-hidden"
+                >
+                  <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${card.accent}`} />
+
+                  <div>
+                    <div className="flex items-start justify-between gap-3 mb-4">
+                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${card.iconBg}`}>
+                        {card.icon}
                       </div>
+                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#F3F4F6] dark:bg-slate-700 text-[#4B5563] dark:text-slate-200 border border-[#E5E7EB] dark:border-slate-600">
+                        {card.badge}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <h3 className="text-lg font-black text-[#1F2937] dark:text-slate-100 group-hover:text-[#4D7C0F] transition-colors">
+                      {card.title}
+                    </h3>
+                    <p className="text-sm text-[#6B7280] dark:text-slate-400 mt-1.5 leading-relaxed">
+                      {card.desc}
+                    </p>
+                  </div>
 
-            {/* ── Role Sections ── */}
-            <div className="space-y-10">
-              {isSuperAdmin && <SuperAdminSection />}
-              {isAdmin      && <AdminSection />}
-              {isSales      && <SalesSection />}
-              {isTech       && <TechSection />}
-              {isMaTech     && <MaTechSection />}
+                  <div className="mt-5 pt-4 border-t border-[#F3F4F6] dark:border-slate-700 flex items-center justify-between text-sm font-bold text-[#1F2937] dark:text-slate-100">
+                    <span>เข้าใช้งาน</span>
+                    <svg
+                      className="w-4 h-4 text-[#65a30d] transition-transform group-hover:translate-x-1"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2.5}
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                    </svg>
+                  </div>
+                </button>
+              ))}
             </div>
-
           </div>
         </main>
       </div>
 
-      <ManualModal 
-        isOpen={showManualModal} 
-        onClose={() => setShowManualModal(false)} 
-        userRoles={userRoles} 
-        pageName="dashboard" 
+      <ManualModal
+        isOpen={showManualModal}
+        onClose={() => setShowManualModal(false)}
+        userRoles={userRoles}
+        pageName="dashboard"
       />
     </div>
   );

@@ -7,7 +7,6 @@ import InventoryHistoryPage from './InventoryHistoryPage';
 import InventoryMonthlySummaryPage from './InventoryMonthlySummaryPage';
 import InventoryEquipmentHoldersPage from './InventoryEquipmentHoldersPage';
 import InventoryReturnPage from './InventoryReturnPage';
-import NotificationBell from '../components/NotificationBell';
 import ThemeToggle from '../components/ThemeToggle';
 import ManualModal from '../components/ManualModal';
 import ManualHelpButton from '../components/ManualHelpButton';
@@ -41,7 +40,6 @@ export default function InventoryDashboardPage() {
             <div className="flex items-center gap-2">
               <ManualHelpButton onClick={() => setShowManualModal(true)} />
               <ThemeToggle />
-              <NotificationBell />
             </div>
           </div>
         </header>

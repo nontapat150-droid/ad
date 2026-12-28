@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto  = require('crypto');
 const pool    = require('../config/db');
 const bcrypt  = require('bcryptjs');
 const { auth, requireRole } = require('../middleware/auth');
@@ -6,7 +7,6 @@ const { notifyUserApproved } = require('../utils/accountNotifications');
 const {
   TEAM_TYPES,
   ensureTeamsSchema,
-  oilFlagForType,
   rolesForType,
   isValidTeamType,
   syncOpenJobsForTeam,
@@ -16,6 +16,16 @@ const {
 const router = express.Router();
 const ADMIN_ROLES = ['super_admin', 'admin'];
 
+function requesterIsSuperAdmin(reqUser) {
+  if (!reqUser) return false;
+  const roles = Array.isArray(reqUser.roles) ? reqUser.roles : [reqUser.role];
+  return reqUser.role === 'super_admin' || roles.includes('super_admin');
+}
+
+function generateRosterUsername() {
+  return `tech_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
 function userHasAnyRole(userRow, allowedRoles) {
   if (!userRow || !allowedRoles?.length) return false;
   const roles = new Set([userRow.role, ...(userRow.extra_roles || [])].filter(Boolean));
@@ -24,18 +34,18 @@ function userHasAnyRole(userRow, allowedRoles) {
 
 async function loadUserWithRoles(conn, userId) {
   const [[u]] = await conn.query(
-    `SELECT u.id, u.full_name, u.role, u.team_id,
+    `SELECT u.id, u.username, u.full_name, u.role, u.status, u.team_id, u.allow_late_time,
             GROUP_CONCAT(ur.role) AS roles_csv
      FROM users u
      LEFT JOIN user_roles ur ON ur.user_id = u.id
      WHERE u.id = ?
-     GROUP BY u.id, u.full_name, u.role, u.team_id`,
+     GROUP BY u.id, u.username, u.full_name, u.role, u.status, u.team_id, u.allow_late_time`,
     [userId]
   );
   if (!u) return null;
   return {
     ...u,
-    extra_roles: u.roles_csv ? u.roles_csv.split(',') : [],
+    extra_roles: u.roles_csv ? u.roles_csv.split(',').filter(Boolean) : [],
   };
 }
 
@@ -99,8 +109,8 @@ router.get('/teams', auth, async (req, res) => {
   try {
     await ensureTeamsSchema(pool);
     const [rows] = await pool.query(
-      `SELECT t.id, t.team_name, t.team_type, t.counts_for_oil, t.leader_user_id,
-              t.vehicle_plate, t.is_active, t.notes,
+      `SELECT t.id, t.team_name, t.team_type, t.leader_user_id,
+              t.is_active, t.notes,
               lu.full_name AS leader_name, lu.username AS leader_username, lu.role AS leader_role,
               COUNT(u.id) AS member_count,
               GROUP_CONCAT(DISTINCT u.role) AS team_roles,
@@ -109,8 +119,8 @@ router.get('/teams', auth, async (req, res) => {
        FROM teams t
        LEFT JOIN users u ON u.team_id = t.id
        LEFT JOIN users lu ON lu.id = t.leader_user_id
-       GROUP BY t.id, t.team_name, t.team_type, t.counts_for_oil, t.leader_user_id,
-                t.vehicle_plate, t.is_active, t.notes, lu.full_name, lu.username, lu.role
+       GROUP BY t.id, t.team_name, t.team_type, t.leader_user_id,
+                t.is_active, t.notes, lu.full_name, lu.username, lu.role
        ORDER BY
          FIELD(t.team_type, 'office_install', 'office_ma', 'contractor_install', 'contractor_ma'),
          t.team_name`
@@ -123,7 +133,6 @@ router.get('/teams', auth, async (req, res) => {
         const memberNames = r.member_names_csv ? String(r.member_names_csv).split('||') : [];
         return {
           ...r,
-          counts_for_oil: Number(r.counts_for_oil) === 1 ? 1 : 0,
           member_count: Number(r.member_count) || 0,
           member_ids: memberIds,
           members: memberIds.map((id, i) => ({ id, full_name: memberNames[i] || '' })),
@@ -145,7 +154,6 @@ router.get('/team-types', auth, (req, res) => {
     Object.entries(TEAM_TYPES).map(([key, meta]) => ({
       value: key,
       label: meta.label,
-      counts_for_oil: meta.counts_for_oil,
       roles: meta.roles,
     }))
   );
@@ -158,7 +166,6 @@ router.post('/teams', auth, requireRole(ADMIN_ROLES), async (req, res) => {
     team_type = 'office_install',
     leader_user_id = null,
     member_ids = [],
-    vehicle_plate = null,
     notes = null,
   } = req.body;
 
@@ -189,16 +196,13 @@ router.post('/teams', auth, requireRole(ADMIN_ROLES), async (req, res) => {
       }
     }
 
-    const countsForOil = oilFlagForType(team_type);
     const [result] = await conn.query(
-      `INSERT INTO teams (team_name, team_type, leader_user_id, counts_for_oil, vehicle_plate, notes)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO teams (team_name, team_type, leader_user_id, notes)
+       VALUES (?, ?, ?, ?)`,
       [
         String(team_name).trim(),
         team_type,
         leaderId,
-        countsForOil,
-        vehicle_plate || null,
         notes || null,
       ]
     );
@@ -210,7 +214,6 @@ router.post('/teams', auth, requireRole(ADMIN_ROLES), async (req, res) => {
     res.status(201).json({
       message: 'Team created',
       id: teamId,
-      counts_for_oil: countsForOil,
       jobs_synced: jobSync,
     });
   } catch (err) {
@@ -263,7 +266,6 @@ router.put('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
     team_type,
     leader_user_id,
     member_ids,
-    vehicle_plate,
     notes,
     is_active,
   } = req.body;
@@ -294,12 +296,9 @@ router.put('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
           ? Number(leader_user_id)
           : null
         : existing.leader_user_id;
-    const nextPlate =
-      vehicle_plate !== undefined ? vehicle_plate || null : existing.vehicle_plate;
     const nextNotes = notes !== undefined ? notes || null : existing.notes;
     const nextActive =
       is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active ?? 1;
-    const countsForOil = oilFlagForType(nextType);
 
     if (nextLeader) {
       const leader = await loadUserWithRoles(conn, nextLeader);
@@ -317,10 +316,9 @@ router.put('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 
     await conn.query(
       `UPDATE teams
-       SET team_name = ?, team_type = ?, leader_user_id = ?, counts_for_oil = ?,
-           vehicle_plate = ?, notes = ?, is_active = ?
+       SET team_name = ?, team_type = ?, leader_user_id = ?, notes = ?, is_active = ?
        WHERE id = ?`,
-      [nextName, nextType, nextLeader, countsForOil, nextPlate, nextNotes, nextActive, teamId]
+      [nextName, nextType, nextLeader, nextNotes, nextActive, teamId]
     );
 
     if (member_ids !== undefined || leader_user_id !== undefined) {
@@ -338,7 +336,6 @@ router.put('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
     await conn.commit();
     res.json({
       message: 'Team updated successfully',
-      counts_for_oil: countsForOil,
       jobs_synced: jobSync,
     });
   } catch (err) {
@@ -356,26 +353,45 @@ router.put('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 // ── POST /api/users — Create user ──────────────────────────
 router.post('/', auth, requireRole(ADMIN_ROLES), async (req, res) => {
   let { username, password, full_name, role = 'technician', status = 'approved', team_id, extra_roles = [], allow_late_time } = req.body;
-  if (!allow_late_time) allow_late_time = '08:30:00';
+  const lateTime = allow_late_time || '08:30:00';
+  const trimmedName = full_name != null ? String(full_name).trim() : '';
+  const rawUsername = username != null ? String(username).trim() : '';
+  const rawPassword = password != null ? String(password) : '';
+  const extraRoleList = Array.isArray(extra_roles) ? extra_roles.filter(Boolean) : [];
+  const allRoles = [...new Set([role, ...extraRoleList].filter(Boolean))];
 
-  if (!username || !password || !full_name) {
-    return res.status(400).json({ error: 'username, password, full_name required' });
+  if (!trimmedName) {
+    return res.status(400).json({ error: 'กรุณาระบุชื่อ-นามสกุล' });
   }
+
+  // Only super_admin may create or assign super_admin accounts
+  if (!requesterIsSuperAdmin(req.user) && allRoles.includes('super_admin')) {
+    return res.status(403).json({ error: 'เฉพาะ Super Admin เท่านั้นที่สามารถสร้างหรือกำหนดสิทธิ์ Super Admin ได้' });
+  }
+
+  // Admin accounts must have explicit login credentials; roster-only roles (technicians/contractors/sales) do not
+  const isAdminAccount = allRoles.some((r) => ADMIN_ROLES.includes(r));
+  if (isAdminAccount && (!rawUsername || !rawPassword)) {
+    return res.status(400).json({ error: 'บัญชีผู้ดูแลระบบต้องระบุชื่อผู้ใช้และรหัสผ่าน' });
+  }
+
+  const finalUsername = rawUsername || generateRosterUsername();
+  // Unusable random secret when no password is supplied for roster-only accounts
+  const finalPassword = rawPassword || crypto.randomBytes(32).toString('hex');
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const hash = await bcrypt.hash(password, 10);
+    const hash = await bcrypt.hash(finalPassword, 10);
     const [result] = await conn.query(
       `INSERT INTO users (username, password_hash, full_name, role, status, team_id, allow_late_time)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [username, hash, full_name, role, status, team_id || null, allow_late_time]
+      [finalUsername, hash, trimmedName, role, status, team_id || null, lateTime]
     );
     const userId = result.insertId;
 
     // Seed user_roles with primary + extra roles
-    const allRoles = [...new Set([role, ...extra_roles])];
     for (const r of allRoles) {
       await conn.query(
         `INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, ?)`, [userId, r]
@@ -383,7 +399,7 @@ router.post('/', auth, requireRole(ADMIN_ROLES), async (req, res) => {
     }
 
     await conn.commit();
-    res.status(201).json({ message: 'User created', id: userId });
+    res.status(201).json({ message: 'User created', id: userId, username: finalUsername });
   } catch (err) {
     await conn.rollback();
     console.error('Create user error:', err);
@@ -425,28 +441,53 @@ router.put('/:id/roles', auth, requireRole(['super_admin']), async (req, res) =>
 
 // ── PUT /api/users/:id — Update user details ──────────────
 router.put('/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
-  let { username, password, full_name, role, status, team_id, extra_roles = [], allow_late_time } = req.body;
-  if (!allow_late_time) allow_late_time = '08:30:00';
+  const { username, password, full_name, role, status, team_id, extra_roles, allow_late_time } = req.body;
   const userId = req.params.id;
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
 
-    const [[oldUser]] = await conn.query(
-      'SELECT status, full_name, team_id FROM users WHERE id = ? LIMIT 1',
-      [userId]
-    );
+    const oldUser = await loadUserWithRoles(conn, userId);
+    if (!oldUser) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+    }
+
+    const nextRole = role || oldUser.role;
+    const nextExtraRoles = Array.isArray(extra_roles) ? extra_roles.filter(Boolean) : oldUser.extra_roles;
+    const allRoles = [...new Set([nextRole, ...nextExtraRoles].filter(Boolean))];
+
+    // Prevent regular admin from editing or escalating to super_admin
+    if (!requesterIsSuperAdmin(req.user)) {
+      const targetIsSuperAdmin = userHasAnyRole(oldUser, ['super_admin']);
+      if (targetIsSuperAdmin || allRoles.includes('super_admin')) {
+        await conn.rollback();
+        return res.status(403).json({ error: 'เฉพาะ Super Admin เท่านั้นที่สามารถแก้ไขหรือกำหนดสิทธิ์ Super Admin ได้' });
+      }
+    }
+
+    const nextFullName = full_name !== undefined ? String(full_name).trim() : oldUser.full_name;
+    if (!nextFullName) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'กรุณาระบุชื่อ-นามสกุล' });
+    }
+    const rawUsername = username !== undefined ? String(username).trim() : oldUser.username;
+    const nextUsername = rawUsername || oldUser.username || generateRosterUsername();
+    const nextStatus = status || oldUser.status || 'approved';
+    const nextLateTime = allow_late_time !== undefined
+      ? (allow_late_time || '08:30:00')
+      : (oldUser.allow_late_time || '08:30:00');
 
     let query = 'UPDATE users SET username=?, full_name=?, role=?, status=?, team_id=?, allow_late_time=?';
-    let params = [username, full_name, role, status, team_id || null, allow_late_time];
+    let params = [nextUsername, nextFullName, nextRole, nextStatus, team_id || null, nextLateTime];
 
     if (password) {
-      const hash = await bcrypt.hash(password, 10);
+      const hash = await bcrypt.hash(String(password), 10);
       query += ', password_hash=?';
       params.push(hash);
     }
-    
+
     query += ' WHERE id=?';
     params.push(userId);
 
@@ -454,7 +495,6 @@ router.put('/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 
     // Update user_roles
     await conn.query(`DELETE FROM user_roles WHERE user_id = ?`, [userId]);
-    const allRoles = [...new Set([role, ...extra_roles])];
     for (const r of allRoles) {
       await conn.query(
         `INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, ?)`, [userId, r]
@@ -497,10 +537,10 @@ router.put('/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 
     await conn.commit();
 
-    if (status === 'approved' && oldUser?.status === 'pending') {
+    if (nextStatus === 'approved' && oldUser?.status === 'pending') {
       notifyUserApproved({
         userId,
-        userName: full_name || oldUser?.full_name || '',
+        userName: nextFullName || oldUser?.full_name || '',
         actorId: req.user?.id,
       }).catch((e) => console.error('notifyUserApproved:', e.message));
     }
@@ -524,12 +564,24 @@ router.delete('/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+
+    // Prevent regular admin from deleting a super_admin account
+    const targetUser = await loadUserWithRoles(conn, userId);
+    if (!targetUser) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบผู้ใช้' });
+    }
+    if (!requesterIsSuperAdmin(req.user) && userHasAnyRole(targetUser, ['super_admin'])) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'เฉพาะ Super Admin เท่านั้นที่สามารถลบบัญชี Super Admin ได้' });
+    }
+
     // Delete child rows first
     await conn.query('DELETE FROM user_roles WHERE user_id = ?', [userId]);
-    
+
     // Attempt to delete the user
     await conn.query('DELETE FROM users WHERE id = ?', [userId]);
-    
+
     await conn.commit();
     res.json({ message: 'User deleted successfully' });
   } catch (err) {

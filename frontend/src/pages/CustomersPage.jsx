@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import Sidebar from '../components/Sidebar';
-import NotificationBell from '../components/NotificationBell';
 import ThemeToggle from '../components/ThemeToggle';
 import ManualModal from '../components/ManualModal';
 import ManualHelpButton from '../components/ManualHelpButton';
@@ -82,7 +81,6 @@ export default function CustomersPage() {
           <div className="flex items-center gap-2">
             <ManualHelpButton onClick={() => setShowManualModal(true)} />
             <ThemeToggle />
-            <NotificationBell />
           </div>
         </header>
 

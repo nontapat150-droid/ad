@@ -3,10 +3,10 @@ import api from '../api/axios';
 import Swal from 'sweetalert2';
 
 const TEAM_TYPE_META = {
-  office_install: { label: 'ช่าง Office (สำนักงาน)', short: 'Office', oil: true, roles: ['technician'], tone: 'teal' },
-  office_ma: { label: 'ช่าง MA (สำนักงาน)', short: 'MA', oil: true, roles: ['ma_technician'], tone: 'sky' },
-  contractor_install: { label: 'รับเหมาติดตั้ง', short: 'รับเหมาติดตั้ง', oil: false, roles: ['contractor_office'], tone: 'amber' },
-  contractor_ma: { label: 'รับเหมา MA', short: 'รับเหมา MA', oil: false, roles: ['contractor_ma'], tone: 'violet' },
+  office_install: { label: 'ช่าง Office (สำนักงาน)', short: 'Office', roles: ['technician'], tone: 'teal' },
+  office_ma: { label: 'ช่าง MA (สำนักงาน)', short: 'MA', roles: ['ma_technician'], tone: 'sky' },
+  contractor_install: { label: 'รับเหมาติดตั้ง', short: 'รับเหมาติดตั้ง', roles: ['contractor_office'], tone: 'amber' },
+  contractor_ma: { label: 'รับเหมา MA', short: 'รับเหมา MA', roles: ['contractor_ma'], tone: 'violet' },
 };
 
 const FILTERS = [
@@ -46,7 +46,6 @@ const emptyForm = () => ({
   team_type: 'office_install',
   leader_user_id: '',
   member_ids: [],
-  vehicle_plate: '',
   notes: '',
 });
 
@@ -59,10 +58,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [memberQuery, setMemberQuery] = useState('');
-
-  useEffect(() => {
-    fetchAll();
-  }, []);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -84,6 +79,32 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [teamsRes, usersRes] = await Promise.all([
+          api.get('/users/teams'),
+          api.get('/users'),
+        ]);
+        if (!active) return;
+        setTeams(Array.isArray(teamsRes.data) ? teamsRes.data : []);
+        setUsers(
+          (Array.isArray(usersRes.data) ? usersRes.data : []).filter(
+            (u) => u.status === 'approved' || !u.status
+          )
+        );
+      } catch (err) {
+        if (!active) return;
+        console.error(err);
+        Swal.fire('ข้อผิดพลาด', 'ไม่สามารถโหลดข้อมูลทีมได้', 'error');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const filteredTeams = useMemo(() => {
     return teams.filter((t) => {
@@ -126,7 +147,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
       member_ids: Array.isArray(team.member_ids)
         ? team.member_ids.map(String)
         : (team.members || []).map((m) => String(m.id)),
-      vehicle_plate: team.vehicle_plate || '',
       notes: team.notes || '',
     });
   };
@@ -172,7 +192,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
       team_type: form.team_type,
       leader_user_id: Number(form.leader_user_id),
       member_ids: form.member_ids.map(Number),
-      vehicle_plate: form.vehicle_plate?.trim() || null,
       notes: form.notes?.trim() || null,
     };
 
@@ -237,8 +256,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
     }
   };
 
-  const meta = form ? TEAM_TYPE_META[form.team_type] : null;
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 animate-[fadeIn_0.3s_ease-out]">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} />
@@ -254,7 +271,7 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                 {form ? (form.id ? 'แก้ไขทีม' : 'สร้างทีมใหม่') : 'จัดการทีมช่าง'}
               </h2>
               <p className="text-xs sm:text-sm font-bold text-slate-400 mt-0.5">
-                สำนักงานนับน้ำมัน · รับเหมาไม่นับ · แชร์กระเป๋าตามทีม · Import จับ Username หัวหน้าเท่านั้น
+                จัดการทีมช่าง หัวหน้าทีม และสมาชิกสำหรับเบิก-คืนอุปกรณ์ในคลัง
               </p>
             </div>
           </div>
@@ -296,44 +313,23 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                     >
                       <div className="font-bold text-sm text-[#042C53]">{m.label}</div>
                       <div className="text-[11px] font-semibold text-slate-400 mt-0.5">
-                        {m.oil ? 'นับค่าน้ำมัน' : 'ไม่นับค่าน้ำมัน'} · แชร์กระเป๋าในทีม
+                        กลุ่มอุปกรณ์และรายชื่อช่างในทีมเดียวกัน
                       </div>
                     </button>
                   );
                 })}
               </div>
-              {meta && (
-                <div
-                  className={`mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border ${toneClasses(
-                    meta.tone
-                  )}`}
-                >
-                  {meta.oil ? '⛽ นับน้ำมัน' : '🚫 ไม่นับน้ำมัน'}
-                </div>
-              )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">ชื่อทีม *</label>
-                <input
-                  type="text"
-                  value={form.team_name}
-                  onChange={(e) => setForm((p) => ({ ...p, team_name: e.target.value }))}
-                  placeholder={meta?.oil ? 'เช่น ทีม กข-1234 / ทะเบียนรถ' : 'เช่น ทีม สมชาย'}
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-bold text-slate-700 mb-2">ทะเบียนรถ (ถ้ามี)</label>
-                <input
-                  type="text"
-                  value={form.vehicle_plate}
-                  onChange={(e) => setForm((p) => ({ ...p, vehicle_plate: e.target.value }))}
-                  placeholder="กข-1234"
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
-                />
-              </div>
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-2">ชื่อทีม *</label>
+              <input
+                type="text"
+                value={form.team_name}
+                onChange={(e) => setForm((p) => ({ ...p, team_name: e.target.value }))}
+                placeholder="เช่น ทีม สมชาย / ทีมติดตั้ง 1"
+                className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+              />
             </div>
 
             <div>
@@ -501,15 +497,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                               >
                                 {m.short}
                               </span>
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                  Number(team.counts_for_oil) === 1
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                                    : 'bg-slate-50 text-slate-500 border-slate-100'
-                                }`}
-                              >
-                                {Number(team.counts_for_oil) === 1 ? 'นับน้ำมัน' : 'ไม่นับน้ำมัน'}
-                              </span>
                             </div>
                           </div>
                           <div className="flex gap-1 shrink-0">
@@ -565,7 +552,6 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                           <div>
                             <p className="mb-1">
                               👥 สมาชิกในทีม ({team.member_count || 0})
-                              {team.vehicle_plate ? ` · ทะเบียน ${team.vehicle_plate}` : ''}
                             </p>
                             {(team.members || []).length > 0 ? (
                               <div className="flex flex-wrap gap-1">

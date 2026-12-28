@@ -4,7 +4,6 @@ import Sidebar from '../components/Sidebar';
 import axios from '../api/axios';
 import Swal from 'sweetalert2';
 import { useAuth } from '../context/AuthContext';
-import NotificationBell from '../components/NotificationBell';
 import ThemeToggle from '../components/ThemeToggle';
 import ManualModal from '../components/ManualModal';
 import UseEquipmentModal from '../components/UseEquipmentModal';
@@ -420,7 +419,6 @@ export default function TechBagPage() {
               <span className="hidden sm:inline font-bold">คู่มือ</span>
             </button>
             <ThemeToggle />
-            <NotificationBell />
             {/* Admin User Selector (Desktop) */}
             {isAdmin && (
               <div className="hidden sm:block">

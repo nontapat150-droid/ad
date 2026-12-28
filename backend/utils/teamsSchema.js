@@ -19,8 +19,6 @@ async function ensureTeamsSchema(db) {
       def: `ENUM('office_install','office_ma','contractor_install','contractor_ma') NOT NULL DEFAULT 'office_install'`,
     },
     { name: 'leader_user_id', def: 'INT NULL' },
-    { name: 'counts_for_oil', def: 'TINYINT(1) NOT NULL DEFAULT 1' },
-    { name: 'vehicle_plate', def: 'VARCHAR(32) NULL' },
     { name: 'is_active', def: 'TINYINT(1) NOT NULL DEFAULT 1' },
     { name: 'notes', def: 'VARCHAR(255) NULL' },
   ];
@@ -36,17 +34,7 @@ async function ensureTeamsSchema(db) {
   } catch (e) {
     /* index may exist */
   }
-  // Sync oil flag from type (safe for existing rows)
-  try {
-    await db.query(`
-      UPDATE teams SET counts_for_oil = CASE
-        WHEN team_type IN ('contractor_install','contractor_ma') THEN 0
-        ELSE 1
-      END
-    `);
-  } catch (e) {
-    /* ignore */
-  }
+  // Note: existing vehicle_plate / counts_for_oil columns are left untouched for DB compatibility.
   schemaReady = true;
 }
 
@@ -134,7 +122,6 @@ async function loadTeamLeaderIndex(db) {
   await ensureTeamsSchema(db);
   const [rows] = await db.query(
     `SELECT t.id AS team_id, t.team_name, t.team_type, t.leader_user_id,
-            t.counts_for_oil, t.vehicle_plate,
             lu.full_name AS leader_name, lu.username AS leader_username
      FROM teams t
      LEFT JOIN users lu ON lu.id = t.leader_user_id`

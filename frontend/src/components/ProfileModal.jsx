@@ -5,7 +5,6 @@ import { useAuth } from '../context/AuthContext';
 
 export default function ProfileModal({ open, onClose }) {
   const { user, updateUser } = useAuth();
-  const [todayCheckin, setTodayCheckin] = useState(null);
   const [loading, setLoading] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = useRef(null);
@@ -16,11 +15,7 @@ export default function ProfileModal({ open, onClose }) {
   });
 
   useEffect(() => {
-    if (open) {
-      api.get('/checkin/today')
-        .then(res => setTodayCheckin(res.data))
-        .catch(err => console.error('Failed to fetch today checkin', err));
-    } else {
+    if (!open) {
       setPasswords({ oldPassword: '', newPassword: '', confirmPassword: '' });
     }
   }, [open]);
@@ -95,11 +90,6 @@ export default function ProfileModal({ open, onClose }) {
     }
   };
 
-  const formatTime = (timeStr) => {
-    if (!timeStr) return '-';
-    return new Date(timeStr).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-  };
-
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} />
@@ -152,31 +142,6 @@ export default function ProfileModal({ open, onClose }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          
-          {/* ข้อมูลเข้างานวันนี้ */}
-          <div className="glass p-4 rounded-2xl bg-slate-50 border border-slate-100">
-            <h3 className="text-sm font-bold text-[#042C53] mb-3 flex items-center gap-2">
-              <span className="w-6 h-6 rounded bg-[#E6F1FB] text-[#185FA5] flex items-center justify-center">🕒</span>
-              การเข้างานวันนี้
-            </h3>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-white p-3 rounded-xl border border-slate-100 flex flex-col items-center">
-                <span className="text-xs text-[#378ADD] font-medium mb-1">เวลาเข้างาน</span>
-                <span className={`text-lg font-bold ${todayCheckin?.checkin_time ? (todayCheckin.is_late ? 'text-orange-500' : 'text-emerald-500') : 'text-slate-400'}`}>
-                  {formatTime(todayCheckin?.checkin_time)}
-                </span>
-              </div>
-              <div className="bg-white p-3 rounded-xl border border-slate-100 flex flex-col items-center">
-                <span className="text-xs text-[#378ADD] font-medium mb-1">เวลาออกงาน</span>
-                <span className={`text-lg font-bold ${todayCheckin?.checkout_time ? 'text-[#185FA5]' : 'text-slate-400'}`}>
-                  {formatTime(todayCheckin?.checkout_time)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="h-px bg-slate-100 w-full" />
-
           {/* ฟอร์มแก้ไขรหัสผ่าน */}
           <form onSubmit={handlePasswordChange} className="space-y-4">
             <h3 className="text-sm font-bold text-[#042C53] flex items-center gap-2">

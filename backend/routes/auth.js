@@ -4,9 +4,9 @@ const jwt      = require('jsonwebtoken');
 const pool     = require('../config/db');
 const { auth } = require('../middleware/auth');
 const { upload, setUpload } = require('../middleware/upload');
-const { notifyUserRegistered } = require('../utils/accountNotifications');
 
 const router = express.Router();
+const ADMIN_ROLES = ['super_admin', 'admin'];
 
 // ── POST /api/auth/login ────────────────────────────────────
 router.post('/login', async (req, res) => {
@@ -56,8 +56,14 @@ router.post('/login', async (req, res) => {
 
     // Build roles array
     const rolesArr = user.roles_csv
-      ? user.roles_csv.split(',')
+      ? [...new Set(user.roles_csv.split(',').filter(Boolean))]
       : [user.role];
+
+    // Restrict login to admin / super_admin accounts only
+    const hasAdminRole = ADMIN_ROLES.some((r) => rolesArr.includes(r) || user.role === r);
+    if (!hasAdminRole) {
+      return res.status(403).json({ error: 'ระบบนี้เปิดใช้งานสำหรับผู้ดูแลระบบ (Admin) เท่านั้น' });
+    }
 
     const payload = {
       id:        user.id,
@@ -98,63 +104,9 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// ── POST /api/auth/register — Employee self-registration (pending approval) ──
-router.post('/register', async (req, res) => {
-  const { username, password, full_name, role } = req.body;
-
-  if (!username || !password || !full_name) {
-    return res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล ชื่อผู้ใช้ และรหัสผ่านให้ครบ' });
-  }
-  if (String(username).trim().length < 3) {
-    return res.status(400).json({ error: 'ชื่อผู้ใช้ต้องมีอย่างน้อย 3 ตัวอักษร' });
-  }
-  if (String(password).length < 4) {
-    return res.status(400).json({ error: 'รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร' });
-  }
-
-  const allowedRoles = ['technician', 'ma_technician', 'contractor_office', 'contractor_ma', 'sales'];
-  const primaryRole = allowedRoles.includes(role) ? role : 'technician';
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    const hash = await bcrypt.hash(password, 10);
-    const [result] = await conn.query(
-      `INSERT INTO users (username, password_hash, full_name, role, status, team_id)
-       VALUES (?, ?, ?, ?, 'pending', NULL)`,
-      [String(username).trim(), hash, String(full_name).trim(), primaryRole]
-    );
-    const userId = result.insertId;
-
-    await conn.query(
-      `INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, ?)`,
-      [userId, primaryRole]
-    );
-
-    await conn.commit();
-
-    notifyUserRegistered({
-      userId,
-      userName: String(full_name).trim(),
-      username: String(username).trim(),
-      role: primaryRole,
-    }).catch((e) => console.error('notifyUserRegistered:', e.message));
-
-    res.status(201).json({
-      message: 'ลงทะเบียนสำเร็จ รอผู้ดูแลระบบอนุมัติก่อนเข้าใช้งาน',
-      id: userId,
-    });
-  } catch (err) {
-    await conn.rollback();
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ error: 'ชื่อผู้ใช้นี้ถูกใช้แล้ว กรุณาเลือกชื่ออื่น' });
-    }
-    console.error('Register error:', err);
-    res.status(500).json({ error: 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์' });
-  } finally {
-    conn.release();
-  }
+// ── POST /api/auth/register — Disabled (admin-only system) ───
+router.post('/register', (req, res) => {
+  return res.status(403).json({ error: 'ปิดการสมัครสมาชิกทั่วไปแล้ว กรุณาติดต่อผู้ดูแลระบบ' });
 });
 
 // ── GET /api/auth/me — refresh own profile ─────────────────

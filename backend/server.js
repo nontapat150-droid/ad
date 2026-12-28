@@ -15,27 +15,15 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const pool = require('./config/db');
-const { tryAcquireCronLeader } = require('./utils/cronLeader');
 
-// ── Route Modules ───────────────────────────────────────────
+// ── Route Modules (Admin Inventory & Roster System) ─────────
 const authRouter = require('./routes/auth');
-const checkinRouter = require('./routes/checkin');
-const dispatchRouter = require('./routes/dispatch');
 const inventoryRouter = require('./routes/inventory');
-const oilRouter = require('./routes/oil');
 const usersRouter = require('./routes/users');
-const statsRouter = require('./routes/stats');
-const messagesRouter = require('./routes/messages');
-const announcementsRouter = require('./routes/announcements');
-const migrateRouter = require('./routes/migrate');
-const fcmRouter = require('./routes/fcm');
-const scheduledMessagesRouter = require('./routes/scheduledMessages');
-const expansionRouter = require('./routes/expansion');
-const splittersRouter = require('./routes/splitters');
+const settingsRouter = require('./routes/settings');
+const uploadRouter = require('./routes/upload');
 
 const app = express();
-const lineConfig = require('./line/config');
-const lineRoutes = require('./line/router').createLineRouter({ pool, config: lineConfig, auth: require('./middleware/auth').auth });
 const PORT = process.env.PORT || 3001;
 
 // ── Ensure uploads folder exists ────────────────────────────
@@ -47,9 +35,6 @@ app.use(cors({
   origin: process.env.FRONTEND_ORIGIN || 'https://bonusais.com',
   credentials: true,
 }));
-// LINE signature verification must receive the exact bytes before the JSON parser.
-app.use('/api/line/webhook', lineRoutes.webhook);
-app.use('/line/webhook', lineRoutes.webhook);
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
@@ -77,72 +62,19 @@ app.get('/health', async (req, res) => {
 
 // ── API Routes ──────────────────────────────────────────────
 const apiRouter = express.Router();
-apiRouter.use('/line-import', lineRoutes.admin);
 apiRouter.use('/auth', authRouter);
-apiRouter.use('/checkin', checkinRouter);
-apiRouter.use('/dispatch', dispatchRouter);
 apiRouter.use('/inventory', inventoryRouter);
-apiRouter.use('/oil', oilRouter);
 apiRouter.use('/users', usersRouter);
-apiRouter.use('/stats', statsRouter);
-apiRouter.use('/messages', messagesRouter);
-apiRouter.use('/notifications', require('./routes/notifications'));
-apiRouter.use('/announcements', announcementsRouter);
-apiRouter.use('/reports', require('./routes/reports'));
-apiRouter.use('/settings', require('./routes/settings'));
-apiRouter.use('/migrate', migrateRouter);
-apiRouter.use('/upload', require('./routes/upload'));
-apiRouter.use('/fcm', fcmRouter);
-apiRouter.use('/scheduled-messages', scheduledMessagesRouter);
-apiRouter.use('/expansion', expansionRouter);
-apiRouter.use('/splitters', splittersRouter);
-apiRouter.use('/installed-customers', require('./routes/installedCustomers'));
-
+apiRouter.use('/settings', settingsRouter);
+apiRouter.use('/upload', uploadRouter);
 
 // เพื่อแก้ปัญหา cPanel Passenger ตัด /api ออก
 app.use('/api', apiRouter);
 app.use('/', apiRouter);
 
-async function startBackgroundJobs() {
-  if (process.env.ENABLE_CRON === 'false') {
-    console.log('Background jobs disabled (ENABLE_CRON=false)');
-    return;
-  }
-
-  if (!tryAcquireCronLeader()) {
-    console.log('Background jobs skipped — another worker is cron leader');
-    return;
-  }
-
-  try {
-    await pool.checkConnection();
-  } catch (err) {
-    console.error('Background jobs skipped — DB unavailable:', pool.formatError(err));
-    return;
-  }
-
-  require('./cron/reminders');
-
-  try {
-    const { loadSchedules } = require('./scheduler');
-    await loadSchedules();
-  } catch (err) {
-    console.error('Failed to start automated messages scheduler:', err.message);
-  }
-}
-
-startBackgroundJobs();
-if (process.env.LINE_IMPORT_WORKER_ENABLED === 'true') {
-  const sheets = require('./line/sheets').createSheetsSync({ pool, config: lineConfig });
-  require('./line/worker').startLineWorker({ pool, service: lineRoutes.service, sheets });
-}
-
 async function ensureAppSchema() {
   try {
     await pool.checkConnection();
-    const { ensureNotificationsSchema } = require('./utils/notifyEvent');
-    await ensureNotificationsSchema();
-    console.log('✅ notifications schema ready');
     const { ensureTeamsSchema } = require('./utils/teamsSchema');
     await ensureTeamsSchema(pool);
     console.log('✅ teams schema ready');
