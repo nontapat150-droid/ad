@@ -346,6 +346,15 @@ function StockSelectionModal({ isOpen, onClose, onSelect }) {
   const searchRef = useRef(null);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
     if (isOpen) {
       setLoading(true);
       setSelectedModel(null);
@@ -418,7 +427,15 @@ function StockSelectionModal({ isOpen, onClose, onSelect }) {
   });
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#1F2937]/50 backdrop-blur-sm p-4">
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[#1F2937]/50 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="เลือกสินค้าจากคลัง"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden" style={{ animation: 'dropdownIn 0.25s ease-out' }}>
 
         {/* ── Header ── */}
@@ -427,8 +444,9 @@ function StockSelectionModal({ isOpen, onClose, onSelect }) {
             {selectedModel ? (
               <button
                 type="button"
+                aria-label="กลับไปยังรายการหมวดหมู่"
                 onClick={() => setSelectedModel(null)}
-                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
@@ -456,8 +474,10 @@ function StockSelectionModal({ isOpen, onClose, onSelect }) {
             </div>
           </div>
           <button
+            type="button"
+            aria-label="ปิดหน้าต่างเลือกสินค้า"
             onClick={onClose}
-            className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -481,7 +501,7 @@ function StockSelectionModal({ isOpen, onClose, onSelect }) {
                 className="w-full pl-9 pr-4 py-2.5 bg-white border border-[#E5E7EB] rounded-xl text-sm text-[#1F2937] font-bold focus:outline-none focus:border-[#185FA5] focus:ring-2 focus:ring-[#185FA5]/15 transition-all"
               />
               {searchQuery && (
-                <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#1F2937]">
+                <button type="button" aria-label="ล้างคำค้นหา" onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#1F2937]">
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
                 </button>
               )}
@@ -744,7 +764,7 @@ export default function InventoryDispatchPage() {
           ` : ''}
           <div class="h-px bg-[#E5E7EB] my-2"></div>
           <p><strong class="text-[#1F2937] text-base">จำนวนรวม:</strong>
-          <span class="font-black text-[#A3E635] text-lg bg-white px-3 py-1 rounded-xl shadow-sm border border-[#E5E7EB]">${stagedItems.length} รายการ</span></p>
+          <span class="font-black text-[#365314] text-lg bg-[#ECFCCB] px-3 py-1 rounded-xl shadow-sm border border-[#BEF264]">${stagedItems.length} รายการ</span></p>
         </div>
       `,
       icon: 'question',
@@ -872,7 +892,7 @@ export default function InventoryDispatchPage() {
                   onClick={() => setShowStockModal(true)}
                   className="flex-1 bg-white hover:bg-[#F9FAFB] text-[#1F2937] font-black border-2 border-[#E5E7EB] hover:border-[#A3E635] px-4 py-4 rounded-2xl transition-all shadow-sm hover:shadow-md flex items-center justify-center gap-2 active:scale-95"
                 >
-                  <svg className="w-5 h-5 text-[#A3E635]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                  <svg className="w-5 h-5 text-lime-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
                   </svg>
                   เลือกจากคลัง
@@ -904,7 +924,7 @@ export default function InventoryDispatchPage() {
         </div>
 
         {/* ── Right: Staging ── */}
-        <div className="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-[#E5E7EB] flex flex-col h-[calc(100vh-160px)]">
+        <div className="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-[#E5E7EB] flex flex-col lg:h-[calc(100dvh-160px)]">
           <div className="p-6 sm:p-8 border-b border-[#E5E7EB] rounded-t-3xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shrink-0 bg-[#F9FAFB]">
             <div>
               <h2 className="text-xl font-black text-[#1F2937]">3. ตะกร้าสินค้าเตรียมเบิก</h2>
@@ -1063,8 +1083,10 @@ export default function InventoryDispatchPage() {
                           </div>
                         )}
                         <button
+                          type="button"
+                          aria-label={`เอาออก ${item.sn || item.product_name}`}
                           onClick={() => handleRemoveFromStaging(index)}
-                          className="w-10 h-10 flex items-center justify-center rounded-xl bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all shadow-sm border border-red-100 active:scale-95"
+                          className="w-10 h-10 flex items-center justify-center rounded-xl bg-red-50 text-red-500 hover:bg-red-500 hover:text-white transition-all shadow-sm border border-red-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
                           title="เอาออก"
                         >
                           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>

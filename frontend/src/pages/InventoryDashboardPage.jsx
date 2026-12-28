@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import InventoryStockPage from './InventoryStockPage';
 import InventoryReceivePage from './InventoryReceivePage';
@@ -12,22 +13,33 @@ import ManualModal from '../components/ManualModal';
 import ManualHelpButton from '../components/ManualHelpButton';
 import { useAuth } from '../context/AuthContext';
 
+const VALID_TABS = new Set(['stock', 'receive', 'dispatch', 'return', 'history', 'summary', 'holders']);
+
 export default function InventoryDashboardPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('stock');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab = VALID_TABS.has(tabParam) ? tabParam : 'stock';
+  const setActiveTab = (tab) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', tab);
+      return next;
+    }, { replace: true });
+  };
   const [showManualModal, setShowManualModal] = useState(false);
   const { user } = useAuth();
   const userRoles = user?.roles || [user?.role];
 
   return (
-    <div className="flex h-screen bg-[#F9FAFB] text-[#1F2937] font-sans overflow-hidden selection:bg-[#A3E635] selection:text-[#1F2937]">
+    <div className="flex h-dvh bg-[#F9FAFB] text-[#1F2937] font-sans overflow-hidden selection:bg-[#A3E635] selection:text-[#1F2937]">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} activeKey="inventory" />
 
-      <div className="flex-1 flex flex-col h-screen overflow-hidden min-w-0 md:ml-[280px]">
+      <div className="flex-1 flex flex-col h-dvh overflow-hidden min-w-0 md:ml-[var(--sidebar-width)] transition-[margin] duration-300 ease-out">
         <header className="bg-white shadow-sm border-b border-[#E5E7EB] flex-shrink-0 z-10">
           <div className="max-w-7xl mx-auto px-4 lg:px-8 h-20 flex items-center justify-between">
             <div className="flex items-center gap-4">
-              <button onClick={() => setSidebarOpen(true)} className="md:hidden w-11 h-11 flex items-center justify-center rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] text-[#1F2937] hover:bg-[#F3F4F6] transition-colors active:scale-95">
+              <button onClick={() => setSidebarOpen(true)} aria-label="เปิดเมนู" className="md:hidden w-11 h-11 flex items-center justify-center rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] text-[#1F2937] hover:bg-[#F3F4F6] transition-colors active:scale-95">
                 <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
@@ -44,17 +56,30 @@ export default function InventoryDashboardPage() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:p-8 md:pb-8">
           <div className="max-w-7xl mx-auto space-y-6">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-2 rounded-2xl border border-[#E5E7EB] shadow-sm">
-              <div className="flex bg-[#F3F4F6] p-1.5 rounded-xl w-full overflow-x-auto hide-scrollbar">
-                <button onClick={() => setActiveTab('stock')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'stock' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>สินค้าคงเหลือ</button>
-                <button onClick={() => setActiveTab('receive')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'receive' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>นำเข้าสินค้า</button>
-                <button onClick={() => setActiveTab('dispatch')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'dispatch' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>เบิกจ่ายสินค้า</button>
-                <button onClick={() => setActiveTab('return')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'return' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>คืนสินค้า</button>
-                <button onClick={() => setActiveTab('history')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'history' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>ประวัติรายการ</button>
-                <button onClick={() => setActiveTab('summary')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'summary' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>สรุปรายเดือน</button>
-                <button onClick={() => setActiveTab('holders')} className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTab === 'holders' ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}>อุปกรณ์กับช่าง</button>
+              <div role="tablist" aria-label="เมนูระบบคลังสินค้า" className="flex bg-[#F3F4F6] p-1.5 rounded-xl w-full overflow-x-auto hide-scrollbar">
+                {[
+                  ['stock', 'สินค้าคงเหลือ'],
+                  ['receive', 'นำเข้าสินค้า'],
+                  ['dispatch', 'เบิกจ่ายสินค้า'],
+                  ['return', 'คืนสินค้า'],
+                  ['history', 'ประวัติรายการ'],
+                  ['summary', 'สรุปรายเดือน'],
+                  ['holders', 'อุปกรณ์กับช่าง'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === key}
+                    onClick={() => setActiveTab(key)}
+                    className={`flex-1 sm:flex-none px-6 py-2.5 rounded-lg text-sm font-bold whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${activeTab === key ? 'bg-white shadow-sm text-[#1F2937]' : 'text-[#6B7280] hover:text-[#4B5563]'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
 

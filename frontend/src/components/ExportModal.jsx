@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 
 export default function ExportModal({ isOpen, onClose, data, title, fileNamePrefix }) {
@@ -9,6 +9,15 @@ export default function ExportModal({ isOpen, onClose, data, title, fileNamePref
     phone_number: true,
     time: true
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -74,8 +83,18 @@ export default function ExportModal({ isOpen, onClose, data, title, fileNamePref
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#042C53]/50 backdrop-blur-sm">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden animate-[slideUp_0.3s_ease-out] max-h-[90vh]">
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#042C53]/50 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-modal-title"
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden max-h-[90vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-[#042C53] to-[#185FA5] text-white">
           <div className="flex items-center gap-3">
@@ -85,11 +104,16 @@ export default function ExportModal({ isOpen, onClose, data, title, fileNamePref
               </svg>
             </div>
             <div>
-              <h2 className="text-lg font-bold">{title || "ส่งออกข้อมูล Excel"}</h2>
+              <h2 id="export-modal-title" className="text-lg font-bold">{title || "ส่งออกข้อมูล Excel"}</h2>
               <p className="text-xs text-white/70">เลือกคอลัมน์และตรวจสอบข้อมูลก่อนส่งออก</p>
             </div>
           </div>
-          <button onClick={onClose} className="text-white/70 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="ปิดหน้าต่าง"
+            className="text-white/70 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors"
+          >
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>

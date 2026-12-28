@@ -27,11 +27,21 @@ export default function TechBagPage() {
   const [users, setUsers] = useState([]); 
   const [activeTab, setActiveTab] = useState('bag');
   const [searchParams] = useSearchParams();
-  const [selectedUserId, setSelectedUserId] = useState(() => {
-    // Admin deep link: /bag?user_id=123
-    const uid = parseInt(new URLSearchParams(window.location.search).get('user_id'), 10);
-    return (!isNaN(uid) && userRoles.some(r => ['super_admin', 'admin'].includes(r))) ? uid : user?.id;
+  const urlUserIdParam = searchParams.get('user_id');
+  const urlUserId = isAdmin && urlUserIdParam ? parseInt(urlUserIdParam, 10) : NaN;
+  const [pickedState, setPickedState] = useState({ urlParam: urlUserIdParam, id: null });
+
+  const firstTech = users.find((u) => {
+    const roles = Array.isArray(u.roles) && u.roles.length ? u.roles : [u.role];
+    return !roles.some((r) => ['super_admin', 'admin'].includes(r));
   });
+  const activePickedUserId = pickedState.urlParam === urlUserIdParam ? pickedState.id : null;
+  const selectedUserId = activePickedUserId
+    ?? (!isNaN(urlUserId) ? urlUserId : (isAdmin ? (firstTech?.id ?? users[0]?.id ?? null) : user?.id));
+
+  const setSelectedUserId = useCallback((id) => {
+    setPickedState({ urlParam: urlUserIdParam, id });
+  }, [urlUserIdParam]);
 
   // ── Text search (bag + history) ──
   const [bagSearch, setBagSearch] = useState('');
@@ -46,6 +56,7 @@ export default function TechBagPage() {
   const [dispatchSearch, setDispatchSearch] = useState('');
 
   const fetchBag = useCallback(async (uid) => {
+    if (!uid) return;
     setLoading(true);
     try {
       const res = await axios.get(`/inventory/my-bag?user_id=${uid}`);
@@ -59,38 +70,12 @@ export default function TechBagPage() {
   }, []);
 
   const fetchHistory = useCallback(async (uid) => {
+    if (!uid) return;
     try {
       const res = await axios.get(`/inventory/my-history?user_id=${uid}`);
       setHistoryItems(res.data);
     } catch (err) {
       console.error('Failed to load history', err);
-    }
-  }, []);
-
-  const fetchDispatchHistory = useCallback(async (uid, product) => {
-    if (!product) {
-      setDispatchLogs([]);
-      return;
-    }
-    setDispatchLoading(true);
-    try {
-      const params = new URLSearchParams({ user_id: String(uid) });
-      if (product.model_id) params.set('model_id', String(product.model_id));
-      if (Number(product.has_sn) === 1 && product.id) {
-        params.set('item_id', String(product.id));
-      }
-      const res = await axios.get(`/inventory/dispatch-history?${params.toString()}`);
-      setDispatchLogs(Array.isArray(res.data) ? res.data : []);
-    } catch (err) {
-      console.error('Failed to load dispatch history', err);
-      setDispatchLogs([]);
-      Swal.fire({
-        icon: 'error',
-        title: 'โหลดประวัติเบิกไม่สำเร็จ',
-        text: err.response?.data?.error || 'ลองใหม่อีกครั้ง',
-      });
-    } finally {
-      setDispatchLoading(false);
     }
   }, []);
 
@@ -102,39 +87,76 @@ export default function TechBagPage() {
     setActiveTab('dispatch');
   }, []);
 
-  const fetchUsers = useCallback(async () => {
-    try {
-      const res = await axios.get('/users');
-      setUsers(res.data.filter(u => u.status === 'approved'));
-    } catch (err) {
-      console.error('Failed to load users', err);
-    }
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await axios.get('/users');
+        if (!active) return;
+        setUsers(res.data.filter((u) => u.status === 'approved'));
+      } catch (err) {
+        if (!active) return;
+        console.error('Failed to load users', err);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
-
-  // React to user_id changes in URL (admin deep link)
-  useEffect(() => {
-    const uid = parseInt(searchParams.get('user_id'), 10);
-    if (!isNaN(uid) && isAdmin) setSelectedUserId(uid);
-  }, [searchParams, isAdmin]);
-
-  useEffect(() => {
-    if (selectedUserId) {
-      fetchBag(selectedUserId);
-      fetchHistory(selectedUserId);
+    if (!selectedUserId) return;
+    let active = true;
+    (async () => {
+      setLoading(true);
       setDispatchProduct(null);
       setDispatchLogs([]);
-    }
-  }, [selectedUserId, fetchBag, fetchHistory]);
+      try {
+        const [bagRes, histRes] = await Promise.all([
+          axios.get(`/inventory/my-bag?user_id=${selectedUserId}`),
+          axios.get(`/inventory/my-history?user_id=${selectedUserId}`),
+        ]);
+        if (!active) return;
+        setBagItems(Array.isArray(bagRes.data) ? bagRes.data : []);
+        setHistoryItems(histRes.data);
+      } catch (err) {
+        if (!active) return;
+        console.error('Failed to load bag/history', err);
+        setBagItems([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [selectedUserId]);
 
   useEffect(() => {
-    if (activeTab === 'dispatch' && selectedUserId && dispatchProduct) {
-      fetchDispatchHistory(selectedUserId, dispatchProduct);
-    }
-  }, [activeTab, selectedUserId, dispatchProduct, fetchDispatchHistory]);
+    if (activeTab !== 'dispatch' || !selectedUserId || !dispatchProduct) return;
+    let active = true;
+    (async () => {
+      setDispatchLoading(true);
+      try {
+        const params = new URLSearchParams({ user_id: String(selectedUserId) });
+        if (dispatchProduct.model_id) params.set('model_id', String(dispatchProduct.model_id));
+        if (Number(dispatchProduct.has_sn) === 1 && dispatchProduct.id) {
+          params.set('item_id', String(dispatchProduct.id));
+        }
+        const res = await axios.get(`/inventory/dispatch-history?${params.toString()}`);
+        if (!active) return;
+        setDispatchLogs(Array.isArray(res.data) ? res.data : []);
+      } catch (err) {
+        if (!active) return;
+        console.error('Failed to load dispatch history', err);
+        setDispatchLogs([]);
+        Swal.fire({
+          icon: 'error',
+          title: 'โหลดประวัติเบิกไม่สำเร็จ',
+          text: err.response?.data?.error || 'ลองใหม่อีกครั้ง',
+        });
+      } finally {
+        if (active) setDispatchLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [activeTab, selectedUserId, dispatchProduct]);
 
   const resolveHolderItem = async (item, actionLabel = 'ดำเนินการ') => {
     const holders = Array.isArray(item.holders) ? item.holders.filter((h) => Number(h.quantity) > 0) : [];
@@ -381,7 +403,7 @@ export default function TechBagPage() {
         <header className="flex items-center justify-between px-4 py-3 bg-white border-b border-[#E5E7EB] shrink-0 z-10"
           style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
           <div className="flex items-center gap-3">
-            <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-xl text-[#6B7280] border border-[#E5E7EB] hover:bg-[#F3F4F6] transition-colors">
+            <button type="button" onClick={() => setSidebarOpen(true)} aria-label="เปิดเมนู" className="md:hidden p-2 rounded-xl text-[#6B7280] border border-[#E5E7EB] hover:bg-[#F3F4F6] transition-colors">
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
@@ -444,7 +466,7 @@ export default function TechBagPage() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
+        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
           <div className="max-w-5xl mx-auto space-y-5">
             
             {/* ── Tabs ─────────────────────────────────────── */}
@@ -1013,7 +1035,7 @@ export default function TechBagPage() {
                               {filteredHistory.map((log) => (
                                 <tr key={log.id} className="hover:bg-[#F9FAFB] transition-colors duration-150">
                                   <td className="px-5 py-3.5 whitespace-nowrap">
-                                    {log.action === 'dispatch' && <span className="text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md font-bold text-xs border border-emerald-200">รับเข้า</span>}
+                                    {log.action === 'dispatch' && <span className="text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md font-bold text-xs border border-emerald-200">รับจากคลัง (เบิกเข้า)</span>}
                                     {log.action === 'transfer' && <span className="text-violet-700 bg-violet-50 px-2.5 py-1 rounded-md font-bold text-xs border border-violet-200">ยืม/โอน</span>}
                                     {log.action === 'used' && <span className="text-red-600 bg-red-50 px-2.5 py-1 rounded-md font-bold text-xs border border-red-200">นำออก</span>}
                                     {log.action === 'returned' && <span className="text-amber-700 bg-amber-50 px-2.5 py-1 rounded-md font-bold text-xs border border-amber-200">คืนคลัง</span>}
@@ -1054,7 +1076,7 @@ export default function TechBagPage() {
                               }}>
                               <div className="flex justify-between items-start mb-2.5">
                                 <div className="flex items-center gap-2">
-                                  {log.action === 'dispatch' && <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border border-emerald-100">รับเข้า</span>}
+                                  {log.action === 'dispatch' && <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border border-emerald-100">รับจากคลัง (เบิกเข้า)</span>}
                                   {log.action === 'transfer' && <span className="text-violet-700 bg-violet-50 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border border-violet-100">ยืม/โอน</span>}
                                   {log.action === 'used' && <span className="text-red-600 bg-red-50 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border border-red-100">นำออก</span>}
                                   {log.action === 'returned' && <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border border-amber-100">คืนคลัง</span>}

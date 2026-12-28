@@ -194,16 +194,18 @@ export default function UserManagementPage() {
   };
 
   return (
-    <div className="flex h-screen bg-[#F9FAFB] text-[#1F2937] font-sans overflow-hidden selection:bg-[#A3E635] selection:text-[#1F2937]">
+    <div className="flex h-dvh bg-[#F9FAFB] text-[#1F2937] font-sans overflow-hidden selection:bg-[#A3E635] selection:text-[#1F2937]">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} activeKey="users" />
 
-      <div className="flex-1 flex flex-col h-screen overflow-hidden min-w-0 md:ml-[var(--sidebar-width)] transition-[margin] duration-300 ease-out">
+      <div className="flex-1 flex flex-col h-dvh overflow-hidden min-w-0 md:ml-[var(--sidebar-width)] transition-[margin] duration-300 ease-out">
         {/* Header */}
         <header className="bg-white shadow-sm border-b border-[#E5E7EB] flex-shrink-0 z-10">
           <div className="max-w-7xl mx-auto px-4 lg:px-8 h-20 flex items-center justify-between">
             <div className="flex items-center gap-4 min-w-0">
               <button
+                type="button"
                 onClick={() => setSidebarOpen(true)}
+                aria-label="เปิดเมนู"
                 className="md:hidden w-11 h-11 flex items-center justify-center rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] text-[#1F2937] hover:bg-[#F3F4F6] transition-colors active:scale-95 shrink-0"
               >
                 <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -233,9 +235,11 @@ export default function UserManagementPage() {
           <div className="max-w-7xl mx-auto space-y-6">
             {/* Tabs + Action Bar */}
             <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 bg-white p-3 rounded-2xl border border-[#E5E7EB] shadow-sm">
-              <div className="flex bg-[#F3F4F6] p-1 rounded-xl w-full md:w-auto">
+              <div role="tablist" aria-label="หมวดหมู่ผู้ใช้งาน" className="flex bg-[#F3F4F6] p-1 rounded-xl w-full md:w-auto">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'technicians'}
                   onClick={() => { setActiveTab('technicians'); clearFilters(); }}
                   className={`flex-1 md:flex-none px-5 py-2 rounded-lg text-sm font-black transition-all ${
                     activeTab === 'technicians' ? 'bg-white text-[#1F2937] shadow-sm' : 'text-[#6B7280] hover:text-[#1F2937]'
@@ -245,6 +249,8 @@ export default function UserManagementPage() {
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'admins'}
                   onClick={() => { setActiveTab('admins'); clearFilters(); }}
                   className={`flex-1 md:flex-none px-5 py-2 rounded-lg text-sm font-black transition-all ${
                     activeTab === 'admins' ? 'bg-white text-[#1F2937] shadow-sm' : 'text-[#6B7280] hover:text-[#1F2937]'
@@ -491,7 +497,7 @@ export default function UserManagementPage() {
       {/* Team Management Modal */}
       {isTeamModalOpen && (
         <TeamManagementModal
-          isOpen={isTeamModalOpen}
+          refreshParent={fetchData}
           onClose={() => {
             setTeamModalOpen(false);
             fetchData();
@@ -544,6 +550,14 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
   const [teamId, setTeamId] = useState(tech.team_id ? String(tech.team_id) : '');
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !Swal.isVisible()) onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!fullName.trim()) {
@@ -584,11 +598,14 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tech-form-modal-title"
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-3xl border border-[#E5E7EB] bg-white p-6 shadow-2xl space-y-5"
       >
         <div>
-          <h3 className="text-xl font-black text-[#1F2937]">
+          <h3 id="tech-form-modal-title" className="text-xl font-black text-[#1F2937]">
             {isNew ? 'เพิ่มรายชื่อช่าง' : 'แก้ไขข้อมูลช่าง'}
           </h3>
           <p className="text-xs font-medium text-[#6B7280] mt-1">
@@ -598,8 +615,9 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-black text-[#374151] mb-1.5">ชื่อช่าง *</label>
+            <label htmlFor="tech-full-name" className="block text-xs font-black text-[#374151] mb-1.5">ชื่อช่าง *</label>
             <input
+              id="tech-full-name"
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
@@ -610,12 +628,13 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
           </div>
 
           <div>
-            <label className="block text-xs font-black text-[#374151] mb-1.5">บทบาทช่าง *</label>
-            <div className="grid grid-cols-2 gap-2">
+            <span id="tech-role-label" className="block text-xs font-black text-[#374151] mb-1.5">บทบาทช่าง *</span>
+            <div role="group" aria-labelledby="tech-role-label" className="grid grid-cols-2 gap-2">
               {TECH_ROLE_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={role === opt.value}
                   onClick={() => setRole(opt.value)}
                   className={`px-3 py-2.5 rounded-xl border text-xs font-black transition-all ${
                     role === opt.value
@@ -630,8 +649,9 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
           </div>
 
           <div>
-            <label className="block text-xs font-black text-[#374151] mb-1.5">ทีม</label>
+            <label htmlFor="tech-team-id" className="block text-xs font-black text-[#374151] mb-1.5">ทีม</label>
             <select
+              id="tech-team-id"
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
               className="w-full px-4 py-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-sm font-bold text-[#1F2937] outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-[#A3E635]/20"
@@ -678,6 +698,14 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
   const [status, setStatus] = useState(adminUser.status || 'approved');
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !Swal.isVisible()) onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!fullName.trim() || !username.trim() || (isNew && !password)) {
@@ -715,16 +743,20 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-form-modal-title"
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-3xl border border-[#E5E7EB] bg-white p-6 shadow-2xl space-y-4"
       >
-        <h3 className="text-xl font-black text-[#1F2937]">
+        <h3 id="admin-form-modal-title" className="text-xl font-black text-[#1F2937]">
           {isNew ? 'เพิ่มบัญชีแอดมิน' : 'แก้ไขบัญชีแอดมิน'}
         </h3>
 
         <div>
-          <label className="block text-xs font-black text-[#374151] mb-1">ชื่อ-นามสกุล *</label>
+          <label htmlFor="admin-full-name" className="block text-xs font-black text-[#374151] mb-1">ชื่อ-นามสกุล *</label>
           <input
+            id="admin-full-name"
             type="text"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
@@ -733,8 +765,9 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
         </div>
 
         <div>
-          <label className="block text-xs font-black text-[#374151] mb-1">Username *</label>
+          <label htmlFor="admin-username" className="block text-xs font-black text-[#374151] mb-1">Username *</label>
           <input
+            id="admin-username"
             type="text"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -743,10 +776,11 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
         </div>
 
         <div>
-          <label className="block text-xs font-black text-[#374151] mb-1">
+          <label htmlFor="admin-password" className="block text-xs font-black text-[#374151] mb-1">
             รหัสผ่าน {isNew ? '*' : '(เว้นว่างหากไม่เปลี่ยน)'}
           </label>
           <input
+            id="admin-password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -757,8 +791,9 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-black text-[#374151] mb-1">บทบาท</label>
+            <label htmlFor="admin-role" className="block text-xs font-black text-[#374151] mb-1">บทบาท</label>
             <select
+              id="admin-role"
               value={role}
               onChange={(e) => setRole(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-sm font-bold text-[#1F2937] outline-none focus:border-[#A3E635]"
@@ -768,8 +803,9 @@ function AdminFormModal({ adminUser, isCurrentSuperAdmin, onClose, onSaved }) {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-black text-[#374151] mb-1">สถานะ</label>
+            <label htmlFor="admin-status" className="block text-xs font-black text-[#374151] mb-1">สถานะ</label>
             <select
+              id="admin-status"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-sm font-bold text-[#1F2937] outline-none focus:border-[#A3E635]"

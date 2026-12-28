@@ -97,43 +97,45 @@ export default function InventoryDispatchDetailsModal({ row, month, onClose }) {
           </p>
         ) : (
           <>
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="text-[#6B7280]">
-                  <th scope="col" className="pb-3">
-                    ครั้งที่
-                  </th>
-                  <th scope="col" className="pb-3">
-                    วันที่เบิก
-                  </th>
-                  <th scope="col" className="pb-3 text-right">
-                    จำนวนที่เบิก
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.map((record, index) => (
-                  <tr
-                    key={record.id}
-                    className="border-t border-[#E5E7EB] dark:border-slate-700"
-                  >
-                    <td className="py-3">{index + 1}</td>
-                    <td className="py-3">
-                      <span className="whitespace-nowrap">
-                        {formatDispatchDate(record.dispatch_date)}
-                      </span>
-                      <span className="mt-1 block text-xs text-[#6B7280]">
-                        {record.dispatch_time ? `${record.dispatch_time} น.` : "ไม่ระบุเวลา"}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right font-bold">
-                      {record.quantity.toLocaleString("th-TH")}{" "}
-                      {row.unit || "ชิ้น"}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="text-[#6B7280]">
+                    <th scope="col" className="pb-3">
+                      ครั้งที่
+                    </th>
+                    <th scope="col" className="pb-3">
+                      วันที่เบิก
+                    </th>
+                    <th scope="col" className="pb-3 text-right">
+                      จำนวนที่เบิก
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {records.map((record, index) => (
+                    <tr
+                      key={record.id}
+                      className="border-t border-[#E5E7EB] dark:border-slate-700"
+                    >
+                      <td className="py-3">{index + 1}</td>
+                      <td className="py-3">
+                        <span className="whitespace-nowrap">
+                          {formatDispatchDate(record.dispatch_date)}
+                        </span>
+                        <span className="mt-1 block text-xs text-[#6B7280]">
+                          {record.dispatch_time ? `${record.dispatch_time} น.` : "ไม่ระบุเวลา"}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right font-bold">
+                        {record.quantity.toLocaleString("th-TH")}{" "}
+                        {row.unit || "ชิ้น"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <div className="mt-3 flex justify-between rounded-xl bg-lime-50 p-3 text-sm font-bold text-lime-800 dark:bg-lime-950 dark:text-lime-200">
               <span>รวม {records.length.toLocaleString("th-TH")} ครั้ง</span>
               <span>

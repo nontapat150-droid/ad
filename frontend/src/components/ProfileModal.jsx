@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import api from '../api/axios';
 import Swal from 'sweetalert2';
 import { useAuth } from '../context/AuthContext';
+import { getImageUrl } from '../utils/imageUtils';
 
 export default function ProfileModal({ open, onClose }) {
   const { user, updateUser } = useAuth();
@@ -15,10 +16,18 @@ export default function ProfileModal({ open, onClose }) {
   });
 
   useEffect(() => {
-    if (!open) {
-      setPasswords({ oldPassword: '', newPassword: '', confirmPassword: '' });
-    }
-  }, [open]);
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  const handleClose = () => {
+    setPasswords({ oldPassword: '', newPassword: '', confirmPassword: '' });
+    onClose();
+  };
 
   if (!open) return null;
 
@@ -92,24 +101,33 @@ export default function ProfileModal({ open, onClose }) {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={handleClose} aria-hidden="true" />
       
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-modal-title"
+        className="relative w-full max-w-lg bg-white dark:bg-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
+      >
         <div className="p-6 bg-gradient-to-br from-[#185FA5] to-[#0C447C] text-white flex items-center gap-4 shrink-0">
-          <div 
+          <button
+            type="button"
             onClick={() => !uploadingImage && fileInputRef.current?.click()}
-            className="relative w-16 h-16 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center font-bold text-2xl border border-white/30 shadow-inner cursor-pointer overflow-hidden group shrink-0"
+            disabled={uploadingImage}
+            aria-label="เปลี่ยนรูปโปรไฟล์"
+            title="เปลี่ยนรูปโปรไฟล์"
+            className="relative w-16 h-16 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center font-bold text-2xl border border-white/30 shadow-inner cursor-pointer overflow-hidden group shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-wait"
           >
             {user?.profile_image ? (
               <img 
-                src={`/uploads/profiles/${user.profile_image}`} 
-                alt="Profile" 
+                src={getImageUrl(user.profile_image, 'profiles')} 
+                alt="รูปโปรไฟล์" 
                 className="w-full h-full object-cover"
               />
             ) : (
               initials
             )}
-            <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
               {uploadingImage ? (
                 <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
               ) : (
@@ -119,7 +137,7 @@ export default function ProfileModal({ open, onClose }) {
                 </svg>
               )}
             </div>
-          </div>
+          </button>
           <input 
             type="file" 
             ref={fileInputRef} 
@@ -128,7 +146,7 @@ export default function ProfileModal({ open, onClose }) {
             className="hidden" 
           />
           <div>
-            <h2 className="text-xl font-bold">{user?.full_name || 'ไม่ระบุชื่อ'}</h2>
+            <h2 id="profile-modal-title" className="text-xl font-bold">{user?.full_name || 'ไม่ระบุชื่อ'}</h2>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs font-semibold bg-white/20 border border-white/30 rounded-md px-2 py-0.5">
                 {isAdmin ? 'ผู้ดูแลระบบ' : 'พนักงานช่าง'}
@@ -136,7 +154,12 @@ export default function ProfileModal({ open, onClose }) {
               <span className="text-sm opacity-90">{teamName}</span>
             </div>
           </div>
-          <button onClick={onClose} className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 transition-colors">
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="ปิดหน้าต่าง"
+            className="absolute top-4 right-4 w-9 h-9 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
         </div>

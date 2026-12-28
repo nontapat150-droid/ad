@@ -6,9 +6,18 @@ import CategoryManagementModal from '../components/CategoryManagementModal';
 import { AppSelectField } from '../components/DispatchFilterFields';
 import { buildInventoryExportSheets } from '../utils/inventoryExport';
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 export default function InventoryStockPage() {
   const [loading, setLoading] = useState(false);
   const [stock, setStock] = useState([]);
+  const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -32,11 +41,13 @@ export default function InventoryStockPage() {
 
   const fetchStock = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await axios.get('/inventory/stock');
       setStock(res.data);
     } catch (err) {
       console.error('Failed to load stock overview', err);
+      setError(err.response?.data?.error || 'โหลดข้อมูลคลังสินค้าไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setLoading(false);
     }
@@ -122,19 +133,19 @@ export default function InventoryStockPage() {
         <div style="background: #F9FAFB; border: 1px solid #E5E7EB; padding: 12px 16px; margin-bottom: 12px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px; color: #1F2937; transition: all 0.2s;" onmouseover="this.style.borderColor='#A3E635'" onmouseout="this.style.borderColor='#E5E7EB'">
           <div style="display:flex; flex-direction:column; gap:4px;">
             <span style="font-weight: 900; font-size: 15px;">
-              ${product.has_sn ? si.sn : `รหัส: ${si.sn}`}
-              ${si.phone_number ? `<span style="color:#042C53;font-size:13px;margin-left:8px;font-weight:bold;">📞 ${si.phone_number}</span>` : ''}
+              ${product.has_sn ? escapeHtml(si.sn) : `รหัส: ${escapeHtml(si.sn)}`}
+              ${si.phone_number ? `<span style="color:#042C53;font-size:13px;margin-left:8px;font-weight:bold;">📞 ${escapeHtml(si.phone_number)}</span>` : ''}
               ${!product.has_sn ? `<span style="color:#1F2937; background:#A3E635; padding:2px 8px; border-radius:6px; font-size:12px; font-weight: bold; margin-left:8px; box-shadow: 0 2px 5px rgba(163,230,53,0.3);">จำนวน ${Math.floor(si.quantity).toLocaleString()}</span>` : ''}
             </span>
             <span style="color: #6B7280; font-size: 13px; font-weight: 500;">นำเข้าเมื่อ: ${new Date(si.created_at).toLocaleDateString('th-TH')}</span>
           </div>
           <div style="display: flex; gap: 8px;">
             ${!product.has_sn ? `
-            <button type="button" class="edit-qty-btn" data-id="${si.id}" data-sn="${si.sn}" data-qty="${Math.floor(si.quantity)}" style="background: #EFF6FF; color: #3B82F6; border: 1px solid #DBEAFE; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; transition: all 0.2s;" onmouseover="this.style.background='#DBEAFE'" onmouseout="this.style.background='#EFF6FF'">
+            <button type="button" class="edit-qty-btn" data-id="${escapeHtml(si.id)}" data-sn="${escapeHtml(si.sn)}" data-qty="${Math.floor(si.quantity)}" style="background: #EFF6FF; color: #3B82F6; border: 1px solid #DBEAFE; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; transition: all 0.2s;" onmouseover="this.style.background='#DBEAFE'" onmouseout="this.style.background='#EFF6FF'">
               แก้ไขจำนวน
             </button>
             ` : ''}
-            <button type="button" class="del-sn-btn" data-id="${si.id}" data-sn="${si.sn}" style="background: #FEF2F2; color: #EF4444; border: 1px solid #FEE2E2; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; transition: all 0.2s;" onmouseover="this.style.background='#FEE2E2'" onmouseout="this.style.background='#FEF2F2'">
+            <button type="button" class="del-sn-btn" data-id="${escapeHtml(si.id)}" data-sn="${escapeHtml(si.sn)}" style="background: #FEF2F2; color: #EF4444; border: 1px solid #FEE2E2; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; transition: all 0.2s;" onmouseover="this.style.background='#FEE2E2'" onmouseout="this.style.background='#FEF2F2'">
               ลบรายการ
             </button>
           </div>
@@ -145,15 +156,15 @@ export default function InventoryStockPage() {
         title: product.has_sn ? 'รายการ Serial Number' : 'ประวัติการนำเข้า (ล็อต)',
         html: `
           <div style="text-align: left; padding: 5px;">
-            <p style="margin-bottom: 4px; font-weight: 900; font-size: 1.15rem; color: #1F2937;">${product.product_name}</p>
+            <p style="margin-bottom: 4px; font-weight: 900; font-size: 1.15rem; color: #1F2937;">${escapeHtml(product.product_name)}</p>
             <div style="display:flex; align-items:center; gap:8px; margin-bottom: 20px;">
-              <p style="color: #6B7280; font-size: 0.95rem; font-weight: bold; display: inline-block; background: #F3F4F6; padding: 4px 10px; border-radius: 8px; border: 1px solid #E5E7EB; margin: 0;">โมเดล: ${model.model_name}</p>
+              <p style="color: #6B7280; font-size: 0.95rem; font-weight: bold; display: inline-block; background: #F3F4F6; padding: 4px 10px; border-radius: 8px; border: 1px solid #E5E7EB; margin: 0;">โมเดล: ${escapeHtml(model.model_name)}</p>
               <button 
                 type="button" 
                 class="edit-single-model-btn" 
-                data-model-id="${model.model_id}"
-                data-model-name="${model.model_name}"
-                data-model-image="${model.model_image_url || ''}"
+                data-model-id="${escapeHtml(model.model_id)}"
+                data-model-name="${escapeHtml(model.model_name)}"
+                data-model-image="${escapeHtml(model.model_image_url || '')}"
                 style="background-color: #EEF2FF; color: #4F46E5; border: 1px solid #E0E7FF; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 4px 8px; transition: all 0.2s;"
                 onmouseover="this.style.backgroundColor='#E0E7FF';"
                 onmouseout="this.style.backgroundColor='#EEF2FF';"
@@ -238,7 +249,7 @@ export default function InventoryStockPage() {
               Swal.close();
               const confirmDel = await Swal.fire({
                 title: 'ยืนยันการลบ',
-                html: `ต้องการลบ <b>${sn}</b> ออกจากระบบใช่หรือไม่?<br><small style="color:#ef4444; font-weight:bold;">การกระทำนี้ไม่สามารถย้อนกลับได้</small>`,
+                html: `ต้องการลบ <b>${escapeHtml(sn)}</b> ออกจากระบบใช่หรือไม่?<br><small style="color:#ef4444; font-weight:bold;">การกระทำนี้ไม่สามารถย้อนกลับได้</small>`,
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: 'ใช่, ลบเลย',
@@ -272,7 +283,7 @@ export default function InventoryStockPage() {
   const handleDeleteProduct = async (productId, productName) => {
     const confirmDel = await Swal.fire({
       title: 'ยืนยันการลบทั้งสินค้า',
-      html: `คุณกำลังจะลบ <b>${productName}</b><br/><br/><small style="color:#ef4444; font-weight:bold;">คำเตือน: การกระทำนี้จะลบโมเดลและสต๊อกของสินค้านี้ออกทั้งหมดอย่างถาวร!</small>`,
+      html: `คุณกำลังจะลบ <b>${escapeHtml(productName)}</b><br/><br/><small style="color:#ef4444; font-weight:bold;">คำเตือน: การกระทำนี้จะลบโมเดลและสต๊อกของสินค้านี้ออกทั้งหมดอย่างถาวร!</small>`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'ลบข้อมูลทั้งหมด',
@@ -297,7 +308,7 @@ export default function InventoryStockPage() {
   const handleEditModel = async (product, modelId, modelName, modelImage) => {
     const productOptionsHtml = groupedStock
       .filter(p => p.has_sn === product.has_sn)
-      .map(p => `<option value="${p.product_id}" ${p.product_id == product.product_id ? 'selected' : ''}>${p.product_name}</option>`)
+      .map(p => `<option value="${escapeHtml(p.product_id)}" ${p.product_id == product.product_id ? 'selected' : ''}>${escapeHtml(p.product_name)}</option>`)
       .join('');
     
     const { value: formValues } = await Swal.fire({
@@ -325,12 +336,12 @@ export default function InventoryStockPage() {
             <span style="font-size:1.4rem;">✏️</span>
             <div>
               <p style="font-size:11px;color:rgba(255,255,255,0.7);font-weight:600;margin:0;">กำลังแก้ไขโมเดล</p>
-              <p style="font-size:15px;color:#fff;font-weight:900;margin:0;">${modelName}</p>
+              <p style="font-size:15px;color:#fff;font-weight:900;margin:0;">${escapeHtml(modelName)}</p>
             </div>
           </div>
           <div class="em-section">
             <label class="em-label">✏️ ชื่อโมเดล</label>
-            <input id="swal-model-name" class="em-input" value="${modelName}" placeholder="กรอกชื่อโมเดล..." />
+            <input id="swal-model-name" class="em-input" value="${escapeHtml(modelName)}" placeholder="กรอกชื่อโมเดล..." />
           </div>
           <div class="em-section">
             <label class="em-label">📦 ย้ายไปสินค้าอื่น (ต้องเป็นประเภทเดียวกัน)</label>
@@ -421,7 +432,7 @@ export default function InventoryStockPage() {
     if (product.models.length > 1) {
       const cardsHtml = product.models.map(m => {
         const imgSrc = m.model_image_url
-          ? `<img class="viewable-image" src="${import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/api\/?$/, '') : ''}${m.model_image_url}" style="width:40px; height:40px; object-fit:cover; border-radius:8px; border:1px solid #ddd; cursor:pointer;" />`
+          ? `<img class="viewable-image" src="${escapeHtml(import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/api\/?$/, '') : '')}${escapeHtml(m.model_image_url)}" style="width:40px; height:40px; object-fit:cover; border-radius:8px; border:1px solid #ddd; cursor:pointer;" />`
           : `<span style="font-size: 1.5rem;">📦</span>`;
 
         return `
@@ -429,8 +440,8 @@ export default function InventoryStockPage() {
           <button 
             type="button" 
             class="swal2-confirm swal2-styled select-model-card" 
-            data-model-id="${m.model_id}"
-            data-model-name="${m.model_name}"
+            data-model-id="${escapeHtml(m.model_id)}"
+            data-model-name="${escapeHtml(m.model_name)}"
             style="flex: 1; text-align: left; background-color: #F9FAFB; color: #1F2937; border: 1px solid #E5E7EB; padding: 16px 20px; border-radius: 16px; font-weight: 900; font-size: 1rem; transition: all 0.2s;"
             onmouseover="this.style.borderColor='#A3E635'; this.style.backgroundColor='#ffffff'; this.style.boxShadow='0 4px 12px rgba(163,230,53,0.15)';"
             onmouseout="this.style.borderColor='#E5E7EB'; this.style.backgroundColor='#F9FAFB'; this.style.boxShadow='none';"
@@ -438,17 +449,17 @@ export default function InventoryStockPage() {
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <div style="display: flex; align-items: center; gap: 12px;">
                 ${imgSrc}
-                <span>${m.model_name}</span>
+                <span>${escapeHtml(m.model_name)}</span>
               </div>
-              <span style="font-size:0.85rem; background:#A3E635; color:#1F2937; padding:4px 10px; border-radius:8px; font-weight: bold; box-shadow: 0 2px 5px rgba(163,230,53,0.3);">${m.item_count} ชิ้น</span>
+              <span style="font-size:0.85rem; background:#A3E635; color:#1F2937; padding:4px 10px; border-radius:8px; font-weight: bold; box-shadow: 0 2px 5px rgba(163,230,53,0.3);">${escapeHtml(m.item_count)} ชิ้น</span>
             </div>
           </button>
           <button 
             type="button" 
             class="edit-model-btn" 
-            data-model-id="${m.model_id}"
-            data-model-name="${m.model_name}"
-            data-model-image="${m.model_image_url || ''}"
+            data-model-id="${escapeHtml(m.model_id)}"
+            data-model-name="${escapeHtml(m.model_name)}"
+            data-model-image="${escapeHtml(m.model_image_url || '')}"
             style="width: 56px; height: 56px; background-color: #EEF2FF; color: #4F46E5; border: 1px solid #E0E7FF; border-radius: 16px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s;"
             onmouseover="this.style.backgroundColor='#E0E7FF';"
             onmouseout="this.style.backgroundColor='#EEF2FF';"
@@ -508,12 +519,10 @@ export default function InventoryStockPage() {
 
 // ── แก้ไขหน่วยนับ / จำนวนต่อลัง ──
   const handleEditUnitSettings = async (product) => {
-    const categoryOptionsHtml = categories.map(c => `<option value="${c.name}"></option>`).join('');
-
     const categorySelectHtml = `
       <option value="">-- ระบุหมวดหมู่... --</option>
-      ${categories.map(c => `<option value="${c.name}" ${product.category === c.name ? 'selected' : ''}>${c.name}</option>`).join('')}
-      <option value="${product.category || ''}" ${!categories.find(c => c.category === product.category) && product.category ? 'selected' : ''} hidden>${product.category || ''}</option>
+      ${categories.map(c => `<option value="${escapeHtml(c.name)}" ${product.category === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+      <option value="${escapeHtml(product.category || '')}" ${!categories.find(c => c.name === product.category) && product.category ? 'selected' : ''} hidden>${escapeHtml(product.category || '')}</option>
     `;
 
     const result = await Swal.fire({
@@ -545,7 +554,7 @@ export default function InventoryStockPage() {
             <span style="font-size:1.4rem;">📦</span>
             <div>
               <p style="font-size:11px;color:rgba(255,255,255,0.7);font-weight:600;margin:0;">กำลังแก้ไขสินค้า</p>
-              <p style="font-size:15px;color:#fff;font-weight:900;margin:0;">${product.product_name}</p>
+              <p style="font-size:15px;color:#fff;font-weight:900;margin:0;">${escapeHtml(product.product_name)}</p>
             </div>
           </div>
 
@@ -681,9 +690,9 @@ export default function InventoryStockPage() {
       html: `
         <div style="text-align:left;font-size:14px;">
           <p style="font-weight:700;color:#042C53;margin-bottom:8px;">ชื่อสินค้าปัจจุบัน:</p>
-          <p style="background:#F3F4F6;padding:10px;border-radius:8px;margin-bottom:16px;">${product.product_name}</p>
+          <p style="background:#F3F4F6;padding:10px;border-radius:8px;margin-bottom:16px;">${escapeHtml(product.product_name)}</p>
           <label style="font-weight:700;color:#042C53;display:block;margin-bottom:8px;">ชื่อสินค้าใหม่:</label>
-          <input id="swal-rename-input" class="swal2-input" value="${product.product_name}" style="width:100%;margin:0;font-size:16px;" />
+          <input id="swal-rename-input" class="swal2-input" value="${escapeHtml(product.product_name)}" style="width:100%;margin:0;font-size:16px;" />
           <p style="color:#6B7280;font-size:12px;margin-top:12px;line-height:1.4;">
             <b>หมายเหตุ:</b> หากชื่อที่ตั้งใหม่ตรงกับสินค้าอื่นที่มีอยู่ในระบบ ระบบจะรวมข้อมูล (Merge) ไอเท็มและโมเดลทั้งหมดเข้าไปอยู่ในสินค้านั้นให้โดยอัตโนมัติ (ต้องเป็นสินค้าประเภทเดียวกัน)
           </p>
@@ -779,7 +788,7 @@ export default function InventoryStockPage() {
       <div className="p-5 sm:p-6 border-b border-[#E5E7EB] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#F9FAFB]">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-white border border-[#E5E7EB] flex items-center justify-center shadow-sm">
-            <svg className="w-5 h-5 text-[#A3E635]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
+            <svg className="w-5 h-5 text-lime-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
           </div>
           <div>
             <h2 className="text-lg font-black text-[#1F2937]">ภาพรวมคลังสินค้า</h2>
@@ -813,6 +822,8 @@ export default function InventoryStockPage() {
             </button>
             {/* Mobile icon-only button */}
             <button
+              type="button"
+              aria-label="จัดการหมวดหมู่"
               onClick={() => setIsCategoryModalOpen(true)}
               className="px-3 py-2.5 bg-indigo-50 text-indigo-600 font-bold rounded-xl border border-indigo-100 hover:bg-indigo-100 transition-colors shadow-sm sm:hidden flex items-center justify-center"
               title="จัดการหมวดหมู่"
@@ -844,7 +855,7 @@ export default function InventoryStockPage() {
             </svg>
           </div>
           
-          <button type="button" onClick={(e) => { e.preventDefault(); fetchStock(); }} className="flex items-center justify-center w-11 h-11 rounded-xl border-2 border-[#E5E7EB] text-[#4B5563] hover:bg-[#F9FAFB] hover:text-[#1F2937] transition-all shrink-0 bg-white shadow-sm active:scale-95" title="อัปเดตข้อมูล">
+          <button type="button" aria-label="อัปเดตข้อมูลคลังสินค้า" onClick={(e) => { e.preventDefault(); fetchStock(); }} className="flex items-center justify-center w-11 h-11 rounded-xl border-2 border-[#E5E7EB] text-[#4B5563] hover:bg-[#F9FAFB] hover:text-[#1F2937] transition-all shrink-0 bg-white shadow-sm active:scale-95" title="อัปเดตข้อมูล">
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
           </button>
           
@@ -854,6 +865,15 @@ export default function InventoryStockPage() {
           </button>
         </div>
       </div>
+
+      {error && (
+        <div role="alert" className="mx-5 mt-5 flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+          <span>{error}</span>
+          <button type="button" onClick={fetchStock} className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100">
+            ลองใหม่
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 space-y-4">
@@ -915,6 +935,7 @@ export default function InventoryStockPage() {
                     {/* ปุ่มอัปโหลดรูปหมวดหมู่ */}
                     <button
                       type="button"
+                      aria-label={`เปลี่ยนรูปภาพหมวดหมู่ ${cat}`}
                       onClick={async (e) => {
                         e.stopPropagation();
                         if (cat === 'อื่นๆ (ไม่มีหมวดหมู่)') {
@@ -952,7 +973,7 @@ export default function InventoryStockPage() {
                       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
                     </button>
                     
-                    <button onClick={() => toggleCategory(cat)} className={`w-10 h-10 rounded-full flex items-center justify-center bg-[#F3F4F6] text-[#4B5563] transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}>
+                    <button type="button" aria-label={`${isExpanded ? 'ซ่อน' : 'แสดง'}รายการหมวดหมู่ ${cat}`} aria-expanded={Boolean(isExpanded)} onClick={() => toggleCategory(cat)} className={`w-10 h-10 rounded-full flex items-center justify-center bg-[#F3F4F6] text-[#4B5563] transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`}>
                       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                       </svg>
@@ -993,7 +1014,7 @@ export default function InventoryStockPage() {
                           <p className="font-black text-[#1F2937] text-base">{item.product_name}</p>
                           {item.category && <span className="text-[10px] font-bold text-white bg-blue-500 px-1.5 py-0.5 rounded inline-block w-max mt-0.5">{item.category}</span>}
                         </div>
-                        <button onClick={() => handleRenameProduct(item)} className="text-[#9CA3AF] hover:text-[#A3E635] transition-colors" title="แก้ไขชื่อสินค้า">
+                        <button type="button" aria-label={`แก้ไขชื่อสินค้า ${item.product_name}`} onClick={() => handleRenameProduct(item)} className="text-[#9CA3AF] hover:text-lime-600 transition-colors" title="แก้ไขชื่อสินค้า">
                           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                         </button>
                       </div>
@@ -1047,6 +1068,7 @@ export default function InventoryStockPage() {
                     <div className="flex justify-center items-center gap-2">
                       <button 
                         type="button" 
+                        aria-label={`ตั้งค่าหน่วยและลังของ ${item.product_name}`}
                         onClick={() => handleEditUnitSettings(item)}
                         className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition-colors shadow-sm border border-amber-100 active:scale-95"
                         title="ตั้งค่าหน่วย / ลัง"
@@ -1062,6 +1084,7 @@ export default function InventoryStockPage() {
                       </button>
                       <button 
                         type="button" 
+                        aria-label={`ลบสินค้า ${item.product_name} และโมเดลทั้งหมด`}
                         onClick={() => handleDeleteProduct(item.product_id, item.product_name)}
                         className="w-10 h-10 rounded-xl bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition-colors shadow-sm border border-red-100 active:scale-95"
                         title="ลบสินค้าและโมเดลทั้งหมด"

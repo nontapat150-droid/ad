@@ -128,9 +128,9 @@ export default function UnifiedDashboard() {
                 </svg>
               </div>
             )}
-            <h2 className="text-[#1F2937] dark:text-slate-100 font-bold text-base truncate">
+            <span className="text-[#1F2937] dark:text-slate-100 font-bold text-base truncate">
               แดชบอร์ดจัดการคลังสินค้า
-            </h2>
+            </span>
           </div>
 
           <ManualHelpButton onClick={() => setShowManualModal(true)} />
@@ -165,7 +165,7 @@ export default function UnifiedDashboard() {
             </div>
 
             {/* ── Navigation Cards ── */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
               {NAV_CARDS.map((card) => (
                 <button
                   key={card.key}
@@ -184,9 +184,9 @@ export default function UnifiedDashboard() {
                         {card.badge}
                       </span>
                     </div>
-                    <h3 className="text-lg font-black text-[#1F2937] dark:text-slate-100 group-hover:text-[#4D7C0F] transition-colors">
+                    <h2 className="text-lg font-black text-[#1F2937] dark:text-slate-100 group-hover:text-[#4D7C0F] transition-colors">
                       {card.title}
-                    </h3>
+                    </h2>
                     <p className="text-sm text-[#6B7280] dark:text-slate-400 mt-1.5 leading-relaxed">
                       {card.desc}
                     </p>

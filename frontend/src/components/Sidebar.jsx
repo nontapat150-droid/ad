@@ -100,7 +100,7 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
       >
         {/* ── Header: Logo + Brand ─────────────────────── */}
         <div className={`${isCollapsed ? 'px-3 pt-4 pb-3' : 'px-5 pt-6 pb-4'} transition-all`} style={{ borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-          <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} mb-${isCollapsed ? '3' : '5'}`}>
+          <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} ${isCollapsed ? 'mb-3' : 'mb-5'}`}>
             <div className="flex items-center gap-3">
               {branding?.website_logo ? (
                 <img src={getImageUrl(branding.website_logo, 'branding')} alt="Logo" className="w-9 h-9 object-contain rounded-xl shrink-0" />
@@ -126,9 +126,11 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
             {/* Collapse btn (desktop only) */}
             {!isCollapsed && (
               <button
+                type="button"
                 onClick={() => setIsCollapsed(true)}
-                className="hidden md:flex w-7 h-7 rounded-lg items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                className="hidden md:flex w-7 h-7 rounded-lg items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3E635]"
                 title="ย่อ Sidebar"
+                aria-label="ย่อเมนูด้านข้าง"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
@@ -138,8 +140,10 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
             {/* Close btn (mobile only) */}
             {!isCollapsed && (
               <button
+                type="button"
                 onClick={onClose}
-                className="md:hidden w-7 h-7 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-white hover:bg-white/10 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3E635]"
+                aria-label="ปิดเมนู"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -162,9 +166,11 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
                 ) : initials}
               </div>
               <button
+                type="button"
                 onClick={() => setIsCollapsed(false)}
-                className="hidden md:flex w-7 h-7 rounded-lg items-center justify-center text-[#6B7280] hover:text-white hover:bg-white/10 transition-colors"
+                className="hidden md:flex w-7 h-7 rounded-lg items-center justify-center text-[#6B7280] hover:text-white hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3E635]"
                 title="ขยาย Sidebar"
+                aria-label="ขยายเมนูด้านข้าง"
               >
                 <svg className="w-4 h-4 rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
@@ -221,7 +227,10 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
                         e.preventDefault();
                         handleNav(item.key);
                       }}
-                      className={`w-full flex items-center gap-3 rounded-xl transition-all duration-200 relative group overflow-hidden ${
+                      aria-current={isActive ? 'page' : undefined}
+                      aria-label={isCollapsed ? item.label : undefined}
+                      title={isCollapsed ? item.label : undefined}
+                      className={`w-full flex items-center gap-3 rounded-xl transition-all duration-200 relative group overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3E635] ${
                         isCollapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2.5'
                       }`}
                       style={
@@ -260,7 +269,6 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
                           isActive ? 'text-[#A3E635]' : 'text-[#6B7280] group-hover:text-[#D1D5DB]'
                         }`}
                         style={isActive ? { background: 'rgba(163,230,53,0.15)' } : { background: 'transparent' }}
-                        title={isCollapsed ? item.label : undefined}
                       >
                         <item.icon active={isActive} />
                       </div>
@@ -291,13 +299,14 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
           <button
             type="button"
             onClick={(e) => { e.preventDefault(); logout(); }}
-            className={`w-full flex items-center gap-3 py-2.5 rounded-xl transition-all text-left group ${
+            className={`w-full flex items-center gap-3 py-2.5 rounded-xl transition-all text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 ${
               isCollapsed ? 'justify-center px-0' : 'px-3'
             }`}
             style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.18)' }}
             onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(239,68,68,0.15)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(239,68,68,0.08)'; }}
             title={isCollapsed ? 'ออกจากระบบ' : undefined}
+            aria-label={isCollapsed ? 'ออกจากระบบ' : undefined}
           >
             <div className="w-8 h-8 rounded-lg bg-red-500/15 flex items-center justify-center group-hover:bg-red-500/25 transition-colors shrink-0">
               <LogoutIcon />
@@ -322,36 +331,46 @@ export default function Sidebar({ open, onClose, activeKey, onNavigate }) {
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 flex items-center bg-[#1F2937] border-t border-white/10 safe-area-pb"
         style={{ boxShadow: '0 -4px 24px rgba(0,0,0,0.25)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <button
+          type="button"
           onClick={() => handleNav('home')}
-          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors ${normalizedActiveKey === 'home' ? 'text-[#A3E635]' : 'text-[#6B7280]'}`}
+          aria-current={normalizedActiveKey === 'home' ? 'page' : undefined}
+          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#A3E635] ${normalizedActiveKey === 'home' ? 'text-[#A3E635]' : 'text-[#9CA3AF]'}`}
         >
           <HomeIcon active={normalizedActiveKey === 'home'} />
           <span className="text-[9px] font-bold">หน้าแรก</span>
         </button>
         <button
+          type="button"
           onClick={() => handleNav('inventory')}
-          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors ${normalizedActiveKey === 'inventory' ? 'text-[#A3E635]' : 'text-[#6B7280]'}`}
+          aria-current={normalizedActiveKey === 'inventory' ? 'page' : undefined}
+          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#A3E635] ${normalizedActiveKey === 'inventory' ? 'text-[#A3E635]' : 'text-[#9CA3AF]'}`}
         >
           <InventoryIcon active={normalizedActiveKey === 'inventory'} />
           <span className="text-[9px] font-bold">คลังสินค้า</span>
         </button>
         <button
+          type="button"
           onClick={() => handleNav('bag')}
-          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors ${normalizedActiveKey === 'bag' ? 'text-[#A3E635]' : 'text-[#6B7280]'}`}
+          aria-current={normalizedActiveKey === 'bag' ? 'page' : undefined}
+          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#A3E635] ${normalizedActiveKey === 'bag' ? 'text-[#A3E635]' : 'text-[#9CA3AF]'}`}
         >
           <BagIcon active={normalizedActiveKey === 'bag'} />
           <span className="text-[9px] font-bold">กระเป๋าช่าง</span>
         </button>
         <button
+          type="button"
           onClick={() => handleNav('customers')}
-          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors ${normalizedActiveKey === 'customers' ? 'text-[#A3E635]' : 'text-[#6B7280]'}`}
+          aria-current={normalizedActiveKey === 'customers' ? 'page' : undefined}
+          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#A3E635] ${normalizedActiveKey === 'customers' ? 'text-[#A3E635]' : 'text-[#9CA3AF]'}`}
         >
           <CustomersIcon active={normalizedActiveKey === 'customers'} />
           <span className="text-[9px] font-bold">ลูกค้า</span>
         </button>
         <button
+          type="button"
           onClick={() => handleNav('users')}
-          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors ${normalizedActiveKey === 'users' ? 'text-[#A3E635]' : 'text-[#6B7280]'}`}
+          aria-current={normalizedActiveKey === 'users' ? 'page' : undefined}
+          className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#A3E635] ${normalizedActiveKey === 'users' ? 'text-[#A3E635]' : 'text-[#9CA3AF]'}`}
         >
           <UsersIcon active={normalizedActiveKey === 'users'} />
           <span className="text-[9px] font-bold">รายชื่อช่าง</span>

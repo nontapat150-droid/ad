@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from '../api/axios';
 import Swal from 'sweetalert2';
-import { useAuth } from '../context/AuthContext';
 
 // ── Team colour palette ──────────────────────────────────────────────────────
 const TEAM_COLORS = [
@@ -195,8 +194,10 @@ export default function InventoryReturnPage() {
 
   // Manual Mode State
   const [users, setUsers] = useState([]);
+  const [usersError, setUsersError] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
   const [bagItems, setBagItems] = useState([]);
+  const [bagError, setBagError] = useState('');
   const [loadingBag, setLoadingBag] = useState(false);
 
   useEffect(() => {
@@ -204,11 +205,20 @@ export default function InventoryReturnPage() {
   }, []);
 
   const fetchUsers = async () => {
+    setUsersError('');
     try {
       const res = await axios.get('/users');
-      setUsers(res.data.filter(u => u.status === 'approved' && ['technician', 'contractor_office', 'contractor_ma'].includes(u.role)));
+      const allowedRoles = ['technician', 'ma_technician', 'contractor_office', 'contractor_ma'];
+      setUsers(
+        (res.data || []).filter((u) => {
+          if (u.status !== 'approved') return false;
+          const roles = Array.isArray(u.roles) && u.roles.length > 0 ? u.roles : [u.role];
+          return roles.some((r) => allowedRoles.includes(r));
+        })
+      );
     } catch (err) {
       console.error('Failed to load users', err);
+      setUsersError(err.response?.data?.error || 'โหลดรายชื่อช่างไม่สำเร็จ กรุณาลองใหม่');
     }
   };
 
@@ -266,7 +276,8 @@ export default function InventoryReturnPage() {
       showCancelButton: true,
       confirmButtonText: 'ยืนยันการคืนทั้งหมด',
       cancelButtonText: 'ยกเลิก',
-      confirmButtonColor: '#A3E635'
+      confirmButtonColor: '#A3E635',
+      customClass: { confirmButton: 'swal2-confirm-brand' }
     });
 
     if (result.isConfirmed) {
@@ -345,6 +356,7 @@ export default function InventoryReturnPage() {
       confirmButtonText: 'ยืนยันการคืน',
       cancelButtonText: 'ยกเลิก',
       confirmButtonColor: '#A3E635',
+      customClass: { confirmButton: 'swal2-confirm-brand' },
       inputValidator: (value) => {
         return new Promise((resolve) => {
           const num = parseInt(value, 10);
@@ -383,14 +395,17 @@ export default function InventoryReturnPage() {
   const fetchBag = async (uid) => {
     if (!uid) {
       setBagItems([]);
+      setBagError('');
       return;
     }
     setLoadingBag(true);
+    setBagError('');
     try {
       const res = await axios.get(`/inventory/my-bag?user_id=${uid}`);
       setBagItems(res.data);
     } catch (err) {
       console.error('Failed to load bag', err);
+      setBagError(err.response?.data?.error || 'โหลดสินค้าในกระเป๋าช่างไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setLoadingBag(false);
     }
@@ -417,18 +432,24 @@ export default function InventoryReturnPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-4 border-b border-[#E5E7EB] mb-8">
+      <div role="tablist" aria-label="โหมดการคืนสินค้า" className="flex gap-4 border-b border-[#E5E7EB] mb-8">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'scan'}
           onClick={() => setActiveTab('scan')}
-          className={`pb-3 text-sm font-bold border-b-2 transition-all ${
+          className={`pb-3 text-sm font-bold border-b-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${
             activeTab === 'scan' ? 'border-[#A3E635] text-[#1F2937]' : 'border-transparent text-[#9CA3AF] hover:text-[#6B7280]'
           }`}
         >
           สแกนบาร์โค้ด SN
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'manual'}
           onClick={() => setActiveTab('manual')}
-          className={`pb-3 text-sm font-bold border-b-2 transition-all ${
+          className={`pb-3 text-sm font-bold border-b-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 ${
             activeTab === 'manual' ? 'border-[#A3E635] text-[#1F2937]' : 'border-transparent text-[#9CA3AF] hover:text-[#6B7280]'
           }`}
         >
@@ -505,7 +526,7 @@ export default function InventoryReturnPage() {
                              </div>
                            </td>
                            <td className="p-4 text-right">
-                             <button onClick={() => removeStagedItem(item.id)} className="text-red-500 hover:text-red-700 hover:bg-red-50 p-2 rounded-lg transition-colors">
+                             <button type="button" onClick={() => removeStagedItem(item.id)} aria-label={`ลบรายการ ${item.sn || item.product_name}`} className="text-red-500 hover:text-red-700 hover:bg-red-50 p-2 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
                                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                              </button>
                            </td>
@@ -536,6 +557,14 @@ export default function InventoryReturnPage() {
         <div>
           <div className="mb-6">
             <label className="block text-sm font-bold text-[#374151] mb-2">เลือกกระเป๋าช่าง</label>
+            {usersError && (
+              <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                <span>{usersError}</span>
+                <button type="button" onClick={fetchUsers} className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100">
+                  ลองใหม่
+                </button>
+              </div>
+            )}
             <UserDropdown users={users} value={selectedUserId} onChange={setSelectedUserId} />
           </div>
 
@@ -543,7 +572,14 @@ export default function InventoryReturnPage() {
             <div>
               <h3 className="text-lg font-black text-[#1F2937] mb-4">รายการสินค้าในกระเป๋า</h3>
               {loadingBag ? (
-                <div className="py-12 flex justify-center"><p className="text-[#9CA3AF] font-bold">กำลังโหลด...</p></div>
+                <div role="status" className="py-12 flex justify-center"><p className="text-[#9CA3AF] font-bold">กำลังโหลด...</p></div>
+              ) : bagError ? (
+                <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+                  <span>{bagError}</span>
+                  <button type="button" onClick={() => fetchBag(selectedUserId)} className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100">
+                    ลองใหม่
+                  </button>
+                </div>
               ) : bagItems.length === 0 ? (
                 <div className="text-center py-12 bg-[#F9FAFB] rounded-2xl border border-dashed border-[#E5E7EB]">
                   <p className="text-[#9CA3AF] font-bold">ไม่มีสินค้าในกระเป๋าช่างคนนี้</p>

@@ -1,10 +1,31 @@
-@import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700;800&family=Kanit:wght@400;500;600;700&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
   --sidebar-width: 272px;
+
+  /* ─── shadcn/ui semantic tokens ─── */
+  --background: 210 20% 98%;
+  --foreground: 215 28% 17%;
+  --card: 0 0% 100%;
+  --card-foreground: 215 28% 17%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 215 28% 17%;
+  --primary: 82 78% 55%;
+  --primary-foreground: 215 28% 17%;
+  --secondary: 220 14% 96%;
+  --secondary-foreground: 215 28% 17%;
+  --muted: 220 14% 96%;
+  --muted-foreground: 220 9% 46%;
+  --accent: 82 78% 92%;
+  --accent-foreground: 84 61% 22%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 220 13% 91%;
+  --input: 220 13% 91%;
+  --ring: 84 81% 44%;
+  --radius: 0.75rem;
   /* ─── Palette: White-Blue Glassmorphism ─── */
   --glass-bg:          rgba(255, 255, 255, 0.72);
   --glass-bg-deep:     rgba(224, 240, 255, 0.55);
@@ -365,6 +386,27 @@ label {
 
 /* ── Dark Mode Global Overrides ─────────────────────────── */
 .dark {
+  /* ─── shadcn/ui semantic tokens (dark) ─── */
+  --background: 222 47% 7%;
+  --foreground: 210 40% 96%;
+  --card: 217 33% 17%;
+  --card-foreground: 210 40% 96%;
+  --popover: 217 33% 17%;
+  --popover-foreground: 210 40% 96%;
+  --primary: 82 78% 55%;
+  --primary-foreground: 215 28% 17%;
+  --secondary: 215 25% 27%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 215 25% 27%;
+  --muted-foreground: 215 20% 65%;
+  --accent: 84 45% 22%;
+  --accent-foreground: 82 85% 78%;
+  --destructive: 0 63% 45%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 215 25% 27%;
+  --input: 215 25% 27%;
+  --ring: 82 78% 55%;
+
   /* Dark Glassmorphism Variables */
   --glass-bg:          rgba(15, 23, 42, 0.72);
   --glass-bg-deep:     rgba(30, 41, 59, 0.55);
@@ -475,18 +517,9 @@ label {
   color: #f1f5f9 !important;
 }
 
-/* ── Gradient Backgrounds ────────────────────── */
-.dark .bg-gradient-to-r,
-.dark [class*="bg-gradient"] {
-  --tw-gradient-from: #0f172a;
-  --tw-gradient-to: #1e293b;
-}
-
 /* ── More bg overrides ───────────────────────── */
 .dark .bg-slate-300 { background-color: #475569 !important; }
 .dark .bg-slate-400 { background-color: #64748b !important; }
-.dark .bg-slate-600 { background-color: #94a3b8 !important; }
-.dark .bg-slate-700 { background-color: #cbd5e1 !important; }
 .dark .bg-gray-100  { background-color: #1e293b !important; }
 
 /* ── Text Overrides ──────────────────────────── */
@@ -973,3 +1006,16 @@ label {
 .dark .shadow    { box-shadow: 0 2px 6px rgba(0,0,0,0.5) !important; }
 .dark .shadow-md { box-shadow: 0 4px 12px rgba(0,0,0,0.5) !important; }
 .dark .shadow-lg { box-shadow: 0 8px 20px rgba(0,0,0,0.6) !important; }
+
+/* ── Reduced Motion Support ─────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  body::before {
+    animation: none !important;
+  }
+}

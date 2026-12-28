@@ -40,6 +40,15 @@ function toneClasses(tone) {
   return map[tone] || map.teal;
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 const emptyForm = () => ({
   id: null,
   team_name: '',
@@ -105,6 +114,16 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
     })();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !Swal.isVisible()) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const filteredTeams = useMemo(() => {
     return teams.filter((t) => {
@@ -198,15 +217,11 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
       } else {
         res = await api.post('/users/teams', payload);
       }
-      const synced = res?.data?.jobs_synced;
-      const syncText =
-        synced && (synced.office || synced.ma)
-          ? ` · อัปเดตงานเปิดแล้ว (ติดตั้ง ${synced.office || 0} / MA ${synced.ma || 0})`
-          : '';
+      void res;
       Swal.fire({
         icon: 'success',
         title: 'บันทึกแล้ว',
-        text: `ทีมและหัวหน้าถูกบันทึกแล้ว${syncText} — งานจะตามหัวหน้าทีม · กระเป๋าแชร์ตามสมาชิก`,
+        text: 'ทีมและหัวหน้าถูกบันทึกแล้ว — กระเป๋าแชร์ตามสมาชิกในทีม',
         timer: 2200,
         showConfirmButton: false,
       });
@@ -222,11 +237,12 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
 
   const handleDeleteTeam = async (team) => {
     const memberCount = Number(team.member_count) || 0;
+    const safeName = escapeHtml(team.team_name);
     const result = await Swal.fire({
       title: 'ยืนยันการลบทีม?',
       html: memberCount > 0
-        ? `ลบทีม <b>${team.team_name}</b> ใช่หรือไม่?<br/><span style="font-size:13px;color:#6B7280;">ช่างในทีม ${memberCount} คนจะยังคงอยู่ครบ (เปลี่ยนเป็นไม่มีทีม)</span>`
-        : `ลบทีม <b>${team.team_name}</b> ใช่หรือไม่?`,
+        ? `ลบทีม <b>${safeName}</b> ใช่หรือไม่?<br/><span style="font-size:13px;color:#6B7280;">ช่างในทีม ${memberCount} คนจะยังคงอยู่ครบ (เปลี่ยนเป็นไม่มีทีม)</span>`
+        : `ลบทีม <b>${safeName}</b> ใช่หรือไม่?`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#ef4444',
@@ -257,7 +273,12 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 animate-[fadeIn_0.3s_ease-out]">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-4xl flex flex-col bg-white/95 backdrop-blur-2xl rounded-3xl shadow-2xl border border-white overflow-hidden max-h-[90vh]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={form ? (form.id ? 'แก้ไขทีม' : 'สร้างทีมใหม่') : 'จัดการทีมช่าง'}
+        className="relative w-full max-w-4xl flex flex-col bg-white/95 backdrop-blur-2xl rounded-3xl shadow-2xl border border-white overflow-hidden max-h-[90vh]"
+      >
         {/* Header */}
         <div className="p-5 sm:p-6 border-b border-slate-200/50 bg-white/60 flex justify-between items-start gap-3 shrink-0">
           <div className="flex items-center gap-4 min-w-0">
@@ -274,7 +295,9 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="ปิดหน้าต่าง"
             className="p-2 bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 rounded-xl transition-colors shrink-0"
           >
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -332,7 +355,7 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
 
             <div>
               <label className="block text-sm font-bold text-slate-700 mb-2">
-                หัวหน้าทีม * <span className="text-slate-400 font-semibold">(Import จับจาก Username)</span>
+                หัวหน้าทีม *
               </label>
               <select
                 value={form.leader_user_id}
@@ -396,7 +419,7 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                 )}
               </div>
               <p className="text-[11px] text-slate-400 font-semibold mt-1.5">
-                เลือกแล้ว {form.member_ids.length} คน · สมาชิกทีมเดียวกันแชร์กระเป๋าร่วมกัน · งานเปิดจะตามหัวหน้าทีมอัตโนมัติ
+                เลือกแล้ว {form.member_ids.length} คน · สมาชิกทีมเดียวกันแชร์กระเป๋าร่วมกัน
               </p>
             </div>
 
@@ -501,6 +524,7 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                             <button
                               type="button"
                               onClick={() => openEdit(team)}
+                              aria-label={`แก้ไขทีม ${team.team_name}`}
                               className="p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-500"
                               title="แก้ไข"
                             >
@@ -516,7 +540,8 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                             <button
                               type="button"
                               onClick={() => handleDeleteTeam(team)}
-                              disabled={deletingId === team.id || Number(team.member_count) > 0}
+                              disabled={deletingId === team.id}
+                              aria-label={`ลบทีม ${team.team_name}`}
                               className="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-500 disabled:opacity-40"
                               title="ลบ"
                             >
@@ -543,7 +568,7 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
                                   ) : null}
                                 </>
                               ) : (
-                                <span className="text-amber-600 font-semibold">ยังไม่ตั้ง — Import จะจับไม่ได้</span>
+                                <span className="text-amber-600 font-semibold">ยังไม่ตั้งหัวหน้าทีม</span>
                               )}
                             </span>
                           </p>

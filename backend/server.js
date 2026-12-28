@@ -18,6 +18,7 @@ const pool = require('./config/db');
 
 // ── Route Modules (Admin Inventory & Roster System) ─────────
 const authRouter = require('./routes/auth');
+const customersRouter = require('./routes/customers');
 const inventoryRouter = require('./routes/inventory');
 const usersRouter = require('./routes/users');
 const settingsRouter = require('./routes/settings');
@@ -63,6 +64,7 @@ app.get('/health', async (req, res) => {
 // ── API Routes ──────────────────────────────────────────────
 const apiRouter = express.Router();
 apiRouter.use('/auth', authRouter);
+apiRouter.use('/customers', customersRouter);
 apiRouter.use('/inventory', inventoryRouter);
 apiRouter.use('/users', usersRouter);
 apiRouter.use('/settings', settingsRouter);

@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import AOS from 'aos';
 import Swal from 'sweetalert2';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
@@ -35,20 +34,11 @@ export default function Login() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    AOS.refresh();
     // Always purge legacy base64-encoded password storage if present
     localStorage.removeItem(LEGACY_SAVED_LOGIN_KEY);
   }, []);
 
   const brandName = branding?.website_name || 'Bonus';
-
-  const shakeForm = (id) => {
-    const formEl = document.getElementById(id);
-    if (!formEl) return;
-    formEl.classList.remove('animate-[shake_0.4s_ease-in-out]');
-    void formEl.offsetWidth;
-    formEl.classList.add('animate-[shake_0.4s_ease-in-out]');
-  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -59,9 +49,9 @@ export default function Login() {
         icon: 'warning',
         confirmButtonText: 'ตกลง',
         confirmButtonColor: '#A3E635',
+        customClass: { confirmButton: 'swal2-confirm-brand' },
       });
       setIsFailed(true);
-      shakeForm('login-form');
       setTimeout(() => setIsFailed(false), 1500);
       return;
     }
@@ -79,10 +69,10 @@ export default function Login() {
         title: 'สำเร็จ!',
         text: 'เข้าสู่ระบบเรียบร้อยแล้ว',
         icon: 'success',
-        timer: 1200,
+        timer: 400,
         showConfirmButton: false,
       });
-      setTimeout(() => navigate('/dashboard', { replace: true }), 1200);
+      setTimeout(() => navigate('/dashboard', { replace: true }), 400);
     } catch (err) {
       setIsFailed(true);
       let errorMsg = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง กรุณาลองใหม่';
@@ -97,7 +87,6 @@ export default function Login() {
         confirmButtonText: 'ตกลง',
         confirmButtonColor: '#A32D2D',
       });
-      shakeForm('login-form');
       setTimeout(() => setIsFailed(false), 1500);
     } finally {
       setLoading(false);
@@ -161,7 +150,7 @@ export default function Login() {
             </svg>
           )}
         </div>
-        <h1 className="mt-4 text-3xl font-black text-white tracking-tight">{brandName}</h1>
+        <p className="mt-4 text-3xl font-black text-white tracking-tight">{brandName}</p>
         <p className="mt-1 text-[#A3E635] text-xs font-bold tracking-[0.2em] uppercase">ระบบจัดการคลังสินค้า</p>
       </div>
 
@@ -169,8 +158,6 @@ export default function Login() {
       <div
         className="relative z-10 w-full md:max-w-[920px] md:mx-4 flex-1 md:flex-none flex flex-col md:flex-row md:rounded-3xl overflow-hidden md:shadow-[0_40px_100px_-20px_rgba(0,0,0,0.7)] rise-in"
         style={{ animationDelay: '0.08s', border: '1px solid rgba(163,230,53,0.1)' }}
-        data-aos="fade-up"
-        data-aos-duration="700"
       >
         {/* Desktop brand panel */}
         <div

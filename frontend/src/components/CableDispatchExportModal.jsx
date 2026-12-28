@@ -34,7 +34,18 @@ export default function CableDispatchExportModal({
 
   const [monthRows, setMonthRows] = useState(initialRows);
   const [loadingOptions, setLoadingOptions] = useState(false);
+  const [optionsError, setOptionsError] = useState('');
   const [exporting, setExporting] = useState(false);
+
+  // Close on Escape key
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   // Reset modal state each time it opens
   useEffect(() => {
@@ -43,6 +54,7 @@ export default function CableDispatchExportModal({
     setYearCursor(Number(initialMonth.slice(0, 4)));
     setShowMonthGrid(false);
     setMonthRows(initialRows);
+    setOptionsError('');
 
     if (initialRecipient !== 'all') {
       if (initialGroupBy === 'team') {
@@ -75,6 +87,7 @@ export default function CableDispatchExportModal({
     if (!open || month === initialMonth) return;
     let active = true;
     setLoadingOptions(true);
+    setOptionsError('');
     axios
       .get('/inventory/monthly-summary', { params: { month } })
       .then((res) => {
@@ -88,8 +101,10 @@ export default function CableDispatchExportModal({
         setSelectedTeamId('');
         setSelectedUserId('');
       })
-      .catch(() => {
-        if (active) setMonthRows([]);
+      .catch((err) => {
+        if (!active) return;
+        setMonthRows([]);
+        setOptionsError(err.response?.data?.error || 'โหลดข้อมูลเดือนที่เลือกไม่สำเร็จ กรุณาลองใหม่');
       })
       .finally(() => {
         if (active) setLoadingOptions(false);
@@ -206,6 +221,9 @@ export default function CableDispatchExportModal({
       role="dialog"
       aria-modal="true"
       aria-label="Export รายการเบิกสาย Excel"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="w-full max-w-lg rounded-3xl border border-[#E5E7EB] bg-white shadow-2xl overflow-hidden dark:border-slate-700 dark:bg-slate-900">
         {/* Header */}
@@ -237,10 +255,11 @@ export default function CableDispatchExportModal({
         <div className="max-h-[70vh] space-y-5 overflow-y-auto p-6">
           {/* Month selector */}
           <div>
-            <label className="mb-2 block text-xs font-bold text-[#6B7280] dark:text-slate-400">
+            <label htmlFor="cable-export-month-trigger" className="mb-2 block text-xs font-bold text-[#6B7280] dark:text-slate-400">
               เดือนที่ Export
             </label>
             <button
+              id="cable-export-month-trigger"
               type="button"
               onClick={() => setShowMonthGrid((v) => !v)}
               className="flex min-h-11 w-full items-center justify-between rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-2.5 text-sm font-bold text-[#1F2937] hover:border-emerald-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
@@ -256,6 +275,7 @@ export default function CableDispatchExportModal({
                 <div className="mb-2 flex items-center justify-between">
                   <button
                     type="button"
+                    aria-label="ปีก่อนหน้า"
                     onClick={() => setYearCursor((y) => y - 1)}
                     className="rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700"
                   >
@@ -264,6 +284,7 @@ export default function CableDispatchExportModal({
                   <strong className="text-sm">พ.ศ. {yearCursor + 543}</strong>
                   <button
                     type="button"
+                    aria-label="ปีถัดไป"
                     onClick={() => setYearCursor((y) => y + 1)}
                     className="rounded-lg p-1.5 hover:bg-gray-100 dark:hover:bg-slate-700"
                   >
@@ -294,13 +315,18 @@ export default function CableDispatchExportModal({
                 </div>
               </div>
             )}
+            {optionsError && (
+              <div role="alert" className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {optionsError}
+              </div>
+            )}
           </div>
 
           {/* Scope selector (All / Team / Technician) */}
           <div>
-            <label className="mb-2 block text-xs font-bold text-[#6B7280] dark:text-slate-400">
+            <span className="mb-2 block text-xs font-bold text-[#6B7280] dark:text-slate-400">
               เลือกทีม หรือ ชื่อช่าง
-            </label>
+            </span>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#F3F4F6] p-1 dark:bg-slate-800">
               {[
                 ['all', 'ทั้งหมด'],
@@ -323,44 +349,52 @@ export default function CableDispatchExportModal({
             </div>
 
             {scope === 'team' && (
-              <select
-                value={selectedTeamId}
-                onChange={(e) => setSelectedTeamId(e.target.value)}
-                disabled={loadingOptions}
-                className="mt-3 min-h-11 w-full rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-bold text-[#1F2937] focus:border-emerald-500 focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="">-- เลือกทีม --</option>
-                {teams.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <>
+                <label htmlFor="cable-export-team" className="sr-only">เลือกทีม</label>
+                <select
+                  id="cable-export-team"
+                  value={selectedTeamId}
+                  onChange={(e) => setSelectedTeamId(e.target.value)}
+                  disabled={loadingOptions}
+                  className="mt-3 min-h-11 w-full rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-bold text-[#1F2937] focus:border-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  <option value="">-- เลือกทีม --</option>
+                  {teams.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
 
             {scope === 'person' && (
-              <select
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                disabled={loadingOptions}
-                className="mt-3 min-h-11 w-full rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-bold text-[#1F2937] focus:border-emerald-500 focus:outline-none dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="">-- เลือกชื่อช่าง --</option>
-                {users.map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <>
+                <label htmlFor="cable-export-person" className="sr-only">เลือกชื่อช่าง</label>
+                <select
+                  id="cable-export-person"
+                  value={selectedUserId}
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  disabled={loadingOptions}
+                  className="mt-3 min-h-11 w-full rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-bold text-[#1F2937] focus:border-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                >
+                  <option value="">-- เลือกชื่อช่าง --</option>
+                  {users.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
           </div>
 
           {/* Categories multi-select */}
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <label className="text-xs font-bold text-[#6B7280] dark:text-slate-400">
+              <span className="text-xs font-bold text-[#6B7280] dark:text-slate-400">
                 ประเภทอุปกรณ์ที่จะ Export
-              </label>
+              </span>
               {categories.length > 0 && (
                 <div className="flex gap-2 text-xs font-bold">
                   <button

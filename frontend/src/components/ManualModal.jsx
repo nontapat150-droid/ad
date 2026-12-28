@@ -64,6 +64,15 @@ export default function ManualModal({ isOpen, onClose, userRoles = [], pageName 
     };
   }, [isOpen, pageName]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const tab = bundle.tabs[activeTab] || bundle.tabs[0];
@@ -71,7 +80,12 @@ export default function ManualModal({ isOpen, onClose, userRoles = [], pageName 
   const hasMultipleTabs = bundle.tabs.length > 1;
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
         className="bg-white dark:bg-slate-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         role="dialog"
@@ -108,11 +122,18 @@ export default function ManualModal({ isOpen, onClose, userRoles = [], pageName 
         </div>
 
         {hasMultipleTabs && (
-          <div className="px-4 pt-3 flex gap-1.5 overflow-x-auto shrink-0" style={{ scrollbarWidth: 'none' }}>
+          <div
+            role="tablist"
+            aria-label="บทบาทคู่มือ"
+            className="px-4 pt-3 flex gap-1.5 overflow-x-auto shrink-0"
+            style={{ scrollbarWidth: 'none' }}
+          >
             {bundle.tabs.map((t, i) => (
               <button
                 key={t.roleKey}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === i}
                 onClick={() => setActiveTab(i)}
                 className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${
                   activeTab === i

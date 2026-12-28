@@ -12,6 +12,14 @@ const Toast = Swal.mixin({
   timerProgressBar: true,
 });
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 // ─── Excel Import Modal ──────────────────────────────────────────────────────
 function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
   const [importRows, setImportRows] = useState([]);
@@ -34,10 +42,19 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     resetModal();
     onClose();
-  };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, handleClose]);
 
   // Case-insensitive match to existing product
   const matchProduct = useCallback((name) => {
@@ -374,8 +391,8 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
         if (duplicates.length > 0) {
           const dupListHtml = duplicates.map(d =>
             `<div style="display:flex;gap:12px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #fecaca;">
-               <span style="font-family:monospace;font-weight:700;color:#b91c1c;background:#fee2e2;padding:2px 8px;border-radius:6px;white-space:nowrap;">${d.sn}</span>
-               <span style="color:#64748b;font-size:0.85rem;">${d.product_name} / <b>${d.model_name}</b></span>
+               <span style="font-family:monospace;font-weight:700;color:#b91c1c;background:#fee2e2;padding:2px 8px;border-radius:6px;white-space:nowrap;">${escapeHtml(d.sn)}</span>
+               <span style="color:#64748b;font-size:0.85rem;">${escapeHtml(d.product_name)} / <b>${escapeHtml(d.model_name)}</b></span>
              </div>`
           ).join('');
 
@@ -410,7 +427,20 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
       } catch (err) {
         setIsChecking(false);
         console.error('SN check failed', err);
-        // Continue without SN check on network error
+        const retryChoice = await Swal.fire({
+          icon: 'error',
+          title: 'ตรวจสอบ SN ซ้ำไม่สำเร็จ',
+          text: err.response?.data?.error || 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อตรวจ SN ซ้ำได้ กรุณาลองใหม่อีกครั้ง',
+          showCancelButton: true,
+          confirmButtonText: 'ลองตรวจสอบใหม่',
+          cancelButtonText: 'ยกเลิก',
+          confirmButtonColor: '#185FA5',
+          cancelButtonColor: '#94a3b8',
+        });
+        if (retryChoice.isConfirmed) {
+          return handleConfirm();
+        }
+        return;
       }
     }
 
@@ -421,7 +451,16 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(4,44,83,0.55)', backdropFilter: 'blur(4px)' }}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(4,44,83,0.55)', backdropFilter: 'blur(4px)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="นำเข้าข้อมูลจาก Excel"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden animate-fade-in-up">
 
         {/* Header */}
@@ -437,7 +476,7 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
               <p className="text-xs text-white/70">ตรวจสอบและแก้ไขข้อมูลก่อนยืนยันเข้าระบบ</p>
             </div>
           </div>
-          <button onClick={handleClose} className="text-white/70 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors">
+          <button type="button" onClick={handleClose} aria-label="ปิดหน้าต่างนำเข้า Excel" className="text-white/70 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -687,18 +726,18 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
                           )}
 
                           {/* Status */}
-                          <td className="px-4 py-3 whitespace-nowrap">
+                          <td className="px-4 py-3">
                             {hasError ? (
-                              <div className="group relative cursor-help">
-                                <span className="text-red-600 font-bold text-xs bg-red-100 px-2 py-1 rounded-lg">⚠️ มีปัญหา</span>
-                                <div className="absolute left-0 top-7 bg-slate-800 text-white text-xs rounded-lg px-3 py-2 shadow-xl z-20 whitespace-nowrap hidden group-hover:block min-w-max">
-                                  {row.errors.map((e, i) => <div key={i}>• {e}</div>)}
-                                </div>
+                              <div className="space-y-1">
+                                <span className="inline-block text-red-700 font-bold text-xs bg-red-100 px-2 py-1 rounded-lg">⚠️ มีปัญหา</span>
+                                <ul className="text-[11px] font-medium text-red-700 leading-snug list-disc pl-4 whitespace-normal min-w-[140px]">
+                                  {row.errors.map((e, i) => <li key={i}>{e}</li>)}
+                                </ul>
                               </div>
                             ) : row.willAutoCreate ? (
-                              <span className="text-blue-700 font-bold text-xs bg-blue-100 px-2 py-1 rounded-lg">🆕 สร้างใหม่</span>
+                              <span className="text-blue-700 font-bold text-xs bg-blue-100 px-2 py-1 rounded-lg whitespace-nowrap">🆕 สร้างใหม่</span>
                             ) : (
-                              <span className="text-emerald-700 font-bold text-xs bg-emerald-100 px-2 py-1 rounded-lg">✅ พบในระบบ</span>
+                              <span className="text-emerald-700 font-bold text-xs bg-emerald-100 px-2 py-1 rounded-lg whitespace-nowrap">✅ พบในระบบ</span>
                             )}
                           </td>
 
@@ -707,7 +746,8 @@ function ExcelImportModal({ isOpen, onClose, products, onConfirm }) {
                             <button
                               type="button"
                               onClick={() => removeRow(row._id)}
-                              className="text-red-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
+                              aria-label={`ลบแถวที่ ${row._rowNum}`}
+                              className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
                               title="ลบแถวนี้"
                             >
                               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -812,6 +852,7 @@ export default function InventoryReceivePage() {
   const [generateCount, setGenerateCount] = useState(1);
   const [phoneNumber, setPhoneNumber] = useState('');
   const [categories, setCategories] = useState([]);
+  const [loadError, setLoadError] = useState('');
   
   // Staging State
   const [stagedItems, setStagedItems] = useState([]);
@@ -842,9 +883,11 @@ export default function InventoryReceivePage() {
     try {
       const res = await axios.get('/inventory/products');
       setProducts(res.data);
+      setLoadError('');
       return res.data;
     } catch (err) {
       console.error('Failed to load products', err);
+      setLoadError(err.response?.data?.error || 'โหลดรายการสินค้าไม่สำเร็จ กรุณาลองใหม่');
       return [];
     }
   };
@@ -855,6 +898,7 @@ export default function InventoryReceivePage() {
       setCategories(res.data);
     } catch (err) {
       console.error('Failed to load categories', err);
+      setLoadError(prev => prev || err.response?.data?.error || 'โหลดหมวดหมู่สินค้าไม่สำเร็จ กรุณาลองใหม่');
     }
   };
 
@@ -896,7 +940,7 @@ export default function InventoryReceivePage() {
     
     const result = await Swal.fire({
       title: 'เพิ่มสินค้าใหม่',
-      html: `ต้องการเพิ่ม <b>${productSearchInput}</b> เข้าระบบหรือไม่?<br/><br/><b style="color:#042C53;">สินค้านี้มีการใช้ Serial Number (SN) หรือไม่?</b>`,
+      html: `ต้องการเพิ่ม <b>${escapeHtml(productSearchInput)}</b> เข้าระบบหรือไม่?<br/><br/><b style="color:#042C53;">สินค้านี้มีการใช้ Serial Number (SN) หรือไม่?</b>`,
       icon: 'question',
       showDenyButton: true,
       showCancelButton: true,
@@ -1061,11 +1105,11 @@ export default function InventoryReceivePage() {
     if (!selectedProductId || !modelSearchInput.trim()) return;
     
     // Ask for image first
-    const { value: file } = await Swal.fire({
+    const { isConfirmed, value: file } = await Swal.fire({
       title: 'เพิ่มโมเดลใหม่\n(พร้อมรูปภาพ)',
       html: `
         <div style="text-align:left;font-size:14px;">
-          <p style="margin-bottom:12px;color:#1F2937;font-weight:bold;">โมเดล: ${modelSearchInput}</p>
+          <p style="margin-bottom:12px;color:#1F2937;font-weight:bold;">โมเดล: ${escapeHtml(modelSearchInput)}</p>
           <input type="file" id="swal-model-image" accept="image/*" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:12px;font-size:14px;background:#f9fafb;" />
         </div>
       `,
@@ -1089,6 +1133,8 @@ export default function InventoryReceivePage() {
         return null;
       }
     });
+
+    if (!isConfirmed) return;
 
     setLoading(true);
     try {
@@ -1116,11 +1162,11 @@ export default function InventoryReceivePage() {
 
     let selectedId = null;
     const cardsHtml = products.map(p => `
-      <button type="button" class="swal2-confirm swal2-styled product-del-card" data-id="${p.id}"
+      <button type="button" class="swal2-confirm swal2-styled product-del-card" data-id="${escapeHtml(p.id)}"
         style="width:100%;text-align:left;background-color:#f8fafc;color:#042C53;border:1px solid #cbd5e1;margin:6px 0;padding:16px;border-radius:12px;font-weight:bold;font-size:1rem;transition:all 0.2s;"
         onmouseover="this.style.borderColor='#e3342f';this.style.backgroundColor='#fef2f2';this.style.color='#e3342f';"
         onmouseout="this.style.borderColor='#cbd5e1';this.style.backgroundColor='#f8fafc';this.style.color='#042C53';"
-      >🗑️ ${p.name}</button>
+      >🗑️ ${escapeHtml(p.name)}</button>
     `).join('');
 
     const { isConfirmed } = await Swal.fire({
@@ -1145,7 +1191,7 @@ export default function InventoryReceivePage() {
 
     const confirmResult = await Swal.fire({
       title: 'ยืนยันการลบสินค้า',
-      html: `คุณต้องการลบสินค้า <b style="color:#e3342f;">${productToDelete.name}</b> ใช่หรือไม่?<br/><br/><div style="text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:10px;border-radius:8px;color:#991b1b;"><b style="color:#7f1d1d;">โมเดลที่จะถูกลบไปด้วย:</b><br/>${modelNames}</div>`,
+      html: `คุณต้องการลบสินค้า <b style="color:#e3342f;">${escapeHtml(productToDelete.name)}</b> ใช่หรือไม่?<br/><br/><div style="text-align:left;background:#fef2f2;border:1px solid #fecaca;padding:10px;border-radius:8px;color:#991b1b;"><b style="color:#7f1d1d;">โมเดลที่จะถูกลบไปด้วย:</b><br/>${escapeHtml(modelNames)}</div>`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'ยืนยันการลบ',
@@ -1269,7 +1315,7 @@ export default function InventoryReceivePage() {
         <div style="max-height:250px;overflow-y:auto;margin-bottom:16px;padding-right:4px;">
           ${Object.entries(summaryMap).map(([name, count]) => `
             <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;font-size:0.95rem;color:#334155;border-bottom:1px solid #f8fafc;padding-bottom:8px;">
-              <div style="padding-right:16px;line-height:1.4;">${name}</div>
+              <div style="padding-right:16px;line-height:1.4;">${escapeHtml(name)}</div>
               <div style="font-weight:700;white-space:nowrap;color:#0f172a;">${count} ชิ้น</div>
             </div>
           `).join('')}
@@ -1444,6 +1490,14 @@ export default function InventoryReceivePage() {
 
       <div className="pb-24">
         <div className="space-y-6">
+              {loadError && (
+                <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-semibold text-red-700">
+                  <span>{loadError}</span>
+                  <button type="button" onClick={() => { fetchProducts(); fetchCategories(); }} className="shrink-0 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100">
+                    ลองใหม่
+                  </button>
+                </div>
+              )}
 
               {/* Step 1: Select Product & Model - Redesigned */}
               <div className="bg-white rounded-3xl border border-[#E5E7EB] shadow-sm p-6 sm:p-8">
@@ -1479,6 +1533,7 @@ export default function InventoryReceivePage() {
                     </div>
                     <button
                       type="button"
+                      aria-label="ล้างการเลือกสินค้าและโมเดล"
                       onClick={() => { setProductSearchInput(''); setModelSearchInput(''); setSelectedProductId(''); setSelectedModelId(''); }}
                       className="text-emerald-600 hover:text-red-500 transition-colors p-1 rounded-lg hover:bg-red-50 shrink-0"
                       title="ล้างการเลือก"
@@ -1535,6 +1590,7 @@ export default function InventoryReceivePage() {
                       {selectedProductId ? (
                         <button
                           type="button"
+                          aria-label="ล้างชื่อสินค้า"
                           onClick={() => { setProductSearchInput(''); setSelectedProductId(''); setModelSearchInput(''); setSelectedModelId(''); productInputRef.current?.focus(); }}
                           className="absolute inset-y-0 right-0 pr-3 flex items-center text-emerald-500 hover:text-red-500 transition-colors"
                         >
@@ -1667,6 +1723,7 @@ export default function InventoryReceivePage() {
                       {selectedModelId ? (
                         <button
                           type="button"
+                          aria-label="ล้างชื่อโมเดล"
                           onClick={() => { setModelSearchInput(''); setSelectedModelId(''); modelInputRef.current?.focus(); }}
                           className="absolute inset-y-0 right-0 pr-3 flex items-center text-emerald-500 hover:text-red-500 transition-colors"
                         >
@@ -1940,7 +1997,7 @@ export default function InventoryReceivePage() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <span className="text-3xl font-black text-[#A3E635]">{stagedItems.length}</span>
+                      <span className="text-3xl font-black text-lime-700">{stagedItems.length}</span>
                       <span className="text-sm font-bold text-[#1F2937] ml-2">รายการ</span>
                     </div>
                   </div>
@@ -1977,7 +2034,7 @@ export default function InventoryReceivePage() {
                               )}
                             </td>
                             <td className="p-3 text-center">
-                              <button type="button" onClick={() => removeStagedItem(item.id)}
+                              <button type="button" aria-label={`ลบรายการ ${item.sn || item.product_name}`} onClick={() => removeStagedItem(item.id)}
                                 className="text-red-500 hover:text-red-700 p-1 rounded-md hover:bg-red-50 transition-colors">
                                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                               </button>
