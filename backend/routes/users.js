@@ -231,21 +231,34 @@ router.post('/teams', auth, requireRole(ADMIN_ROLES), async (req, res) => {
 // ── DELETE /api/users/teams/:id — Delete team ─────────────────
 router.delete('/teams/:id', auth, requireRole(ADMIN_ROLES), async (req, res) => {
   const teamId = req.params.id;
+  const force = req.query.force === '1' || req.query.force === 'true';
   const conn = await pool.getConnection();
   try {
     await ensureTeamsSchema(conn);
+    await conn.beginTransaction();
+
     const [[cnt]] = await conn.query(
       'SELECT COUNT(*) AS c FROM users WHERE team_id = ?',
       [teamId]
     );
-    if (cnt.c > 0) {
+    if (cnt.c > 0 && !force) {
+      await conn.rollback();
       return res.status(400).json({
         error: `ไม่สามารถลบทีมได้ เนื่องจากยังมีสมาชิก ${cnt.c} คน — กรุณาย้ายสมาชิกออกก่อน`,
       });
     }
+    if (cnt.c > 0 && force) {
+      // Keep every technician record intact — just detach them from the deleted team
+      await conn.query('UPDATE users SET team_id = NULL WHERE team_id = ?', [teamId]);
+    }
     await conn.query('DELETE FROM teams WHERE id = ?', [teamId]);
-    res.json({ message: 'Team deleted successfully' });
+    await conn.commit();
+    res.json({
+      message: 'Team deleted successfully',
+      detached_members: Number(cnt.c) || 0,
+    });
   } catch (err) {
+    await conn.rollback();
     console.error('Delete team error:', err);
     if (err.code === 'ER_ROW_IS_REFERENCED_2' || err.code === 'ER_ROW_IS_REFERENCED') {
       return res.status(400).json({

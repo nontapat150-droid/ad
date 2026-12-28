@@ -11,6 +11,21 @@ import { AppSelectField } from '../components/DispatchFilterFields';
 
 const ADMIN_ROLES = ['admin', 'super_admin'];
 
+const TECH_ROLE_OPTIONS = [
+  { value: 'technician', label: 'ช่าง Office', badge: 'bg-blue-50 text-blue-700 border-blue-200' },
+  { value: 'ma_technician', label: 'ช่าง MA', badge: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+  { value: 'contractor_office', label: 'รับเหมาติดตั้ง (Office)', badge: 'bg-sky-50 text-sky-700 border-sky-200' },
+  { value: 'contractor_ma', label: 'รับเหมา MA', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
+];
+
+function getTechRoleBadge(role) {
+  const match = TECH_ROLE_OPTIONS.find((r) => r.value === role) || {
+    label: role || 'ช่าง Office',
+    badge: 'bg-slate-100 text-slate-600 border-slate-200',
+  };
+  return <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold border ${match.badge}`}>{match.label}</span>;
+}
+
 const STATUS_OPTIONS = [
   { value: 'approved', label: 'ใช้งานปกติ' },
   { value: 'pending', label: 'รออนุมัติ' },
@@ -45,6 +60,7 @@ export default function UserManagementPage() {
 
   const [search, setSearch] = useState('');
   const [filterTeam, setFilterTeam] = useState('');
+  const [filterTechRole, setFilterTechRole] = useState('');
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -99,6 +115,7 @@ export default function UserManagementPage() {
     const q = search.trim().toLowerCase();
     return technicians.filter((u) => {
       if (q && !(u.full_name || '').toLowerCase().includes(q)) return false;
+      if (filterTechRole && !userHasRole(u, filterTechRole)) return false;
       if (filterTeam) {
         if (filterTeam === 'none') {
           if (u.team_id) return false;
@@ -106,7 +123,7 @@ export default function UserManagementPage() {
       }
       return true;
     });
-  }, [technicians, search, filterTeam]);
+  }, [technicians, search, filterTeam, filterTechRole]);
 
   const filteredAdmins = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -116,11 +133,12 @@ export default function UserManagementPage() {
     });
   }, [admins, search]);
 
-  const hasActiveFilter = Boolean(search.trim() || (activeTab === 'technicians' && filterTeam));
+  const hasActiveFilter = Boolean(search.trim() || (activeTab === 'technicians' && (filterTeam || filterTechRole)));
 
   const clearFilters = () => {
     setSearch('');
     setFilterTeam('');
+    setFilterTechRole('');
   };
 
   const handleDelete = async (target) => {
@@ -251,7 +269,7 @@ export default function UserManagementPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditingTech({ full_name: '', team_id: '' })}
+                      onClick={() => setEditingTech({ full_name: '', team_id: '', role: 'technician' })}
                       className="flex-1 md:flex-none px-5 py-2.5 rounded-xl font-black transition-all flex items-center justify-center gap-2 shadow-[0_4px_15px_rgba(163,230,53,0.3)] active:scale-95 bg-[#A3E635] text-[#1F2937] hover:bg-[#84CC16]"
                     >
                       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -291,7 +309,7 @@ export default function UserManagementPage() {
                   </button>
                 )}
               </div>
-              <div className={`grid grid-cols-1 ${activeTab === 'technicians' ? 'sm:grid-cols-2' : ''} gap-3`}>
+              <div className={`grid grid-cols-1 ${activeTab === 'technicians' ? 'sm:grid-cols-3' : ''} gap-3`}>
                 <div className="relative">
                   <svg className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
@@ -304,17 +322,26 @@ export default function UserManagementPage() {
                   />
                 </div>
                 {activeTab === 'technicians' && (
-                  <AppSelectField
-                    label=""
-                    value={filterTeam}
-                    onChange={setFilterTeam}
-                    options={[
-                      { value: 'none', label: '— ไม่มีทีม —' },
-                      ...teams.map((t) => ({ value: String(t.id), label: t.team_name })),
-                    ]}
-                    placeholder="ทุกทีม"
-                    searchable
-                  />
+                  <>
+                    <AppSelectField
+                      label=""
+                      value={filterTechRole}
+                      onChange={setFilterTechRole}
+                      options={TECH_ROLE_OPTIONS.map((r) => ({ value: r.value, label: r.label }))}
+                      placeholder="ทุกบทบาท (Office / MA)"
+                    />
+                    <AppSelectField
+                      label=""
+                      value={filterTeam}
+                      onChange={setFilterTeam}
+                      options={[
+                        { value: 'none', label: '— ไม่มีทีม —' },
+                        ...teams.map((t) => ({ value: String(t.id), label: t.team_name })),
+                      ]}
+                      placeholder="ทุกทีม"
+                      searchable
+                    />
+                  </>
                 )}
               </div>
             </div>
@@ -332,6 +359,7 @@ export default function UserManagementPage() {
                     <thead>
                       <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
                         <th className="py-4 px-6 text-xs font-black text-[#6B7280] uppercase tracking-wider">ชื่อช่าง</th>
+                        <th className="py-4 px-6 text-xs font-black text-[#6B7280] uppercase tracking-wider">บทบาท</th>
                         <th className="py-4 px-6 text-xs font-black text-[#6B7280] uppercase tracking-wider">ทีม</th>
                         <th className="py-4 px-6 text-xs font-black text-[#6B7280] uppercase tracking-wider text-right">จัดการ</th>
                       </tr>
@@ -346,6 +374,9 @@ export default function UserManagementPage() {
                               </div>
                               <p className="font-bold text-[#1F2937]">{u.full_name}</p>
                             </div>
+                          </td>
+                          <td className="py-4 px-6">
+                            {getTechRoleBadge(u.role)}
                           </td>
                           <td className="py-4 px-6">
                             {u.team_name ? (
@@ -379,7 +410,7 @@ export default function UserManagementPage() {
                       ))}
                       {filteredTechs.length === 0 && (
                         <tr>
-                          <td colSpan={3} className="py-12 text-center text-sm font-bold text-[#9CA3AF]">
+                          <td colSpan={4} className="py-12 text-center text-sm font-bold text-[#9CA3AF]">
                             ไม่พบรายชื่อช่าง
                           </td>
                         </tr>
@@ -507,6 +538,9 @@ export default function UserManagementPage() {
 function TechFormModal({ tech, teams, onClose, onSaved }) {
   const isNew = !tech.id;
   const [fullName, setFullName] = useState(tech.full_name || '');
+  const [role, setRole] = useState(
+    TECH_ROLE_OPTIONS.some((r) => r.value === tech.role) ? tech.role : 'technician'
+  );
   const [teamId, setTeamId] = useState(tech.team_id ? String(tech.team_id) : '');
   const [saving, setSaving] = useState(false);
 
@@ -522,7 +556,7 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
         await api.post('/users', {
           full_name: fullName.trim(),
           team_id: teamId || null,
-          role: 'technician',
+          role,
           status: 'approved',
         });
         Swal.fire({ icon: 'success', title: 'เพิ่มรายชื่อช่างสำเร็จ', showConfirmButton: false, timer: 1400 });
@@ -530,7 +564,7 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
         await api.put(`/users/${tech.id}`, {
           full_name: fullName.trim(),
           team_id: teamId || null,
-          role: tech.role || 'technician',
+          role,
           status: tech.status || 'approved',
         });
         Swal.fire({ icon: 'success', title: 'บันทึกข้อมูลช่างสำเร็จ', showConfirmButton: false, timer: 1400 });
@@ -558,7 +592,7 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
             {isNew ? 'เพิ่มรายชื่อช่าง' : 'แก้ไขข้อมูลช่าง'}
           </h3>
           <p className="text-xs font-medium text-[#6B7280] mt-1">
-            เก็บเฉพาะชื่อช่างและทีม (ไม่ต้องมีบัญชีเข้าสู่ระบบ)
+            เก็บเฉพาะชื่อช่าง บทบาท (Office / MA) และทีม (ไม่ต้องเข้าสู่ระบบ)
           </p>
         </div>
 
@@ -573,6 +607,26 @@ function TechFormModal({ tech, teams, onClose, onSaved }) {
               className="w-full px-4 py-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] text-sm font-bold text-[#1F2937] outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-[#A3E635]/20"
               autoFocus
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-black text-[#374151] mb-1.5">บทบาทช่าง *</label>
+            <div className="grid grid-cols-2 gap-2">
+              {TECH_ROLE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setRole(opt.value)}
+                  className={`px-3 py-2.5 rounded-xl border text-xs font-black transition-all ${
+                    role === opt.value
+                      ? 'border-[#84CC16] bg-[#A3E635]/25 text-[#1F2937] shadow-sm'
+                      : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#6B7280] hover:bg-[#F3F4F6]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>

@@ -181,16 +181,12 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
       Swal.fire('แจ้งเตือน', 'กรุณากรอกชื่อทีม', 'warning');
       return;
     }
-    if (!form.leader_user_id) {
-      Swal.fire('แจ้งเตือน', 'กรุณาเลือกหัวหน้าทีม (Import จับจาก Username ของหัวหน้า)', 'warning');
-      return;
-    }
 
     setSubmitting(true);
     const payload = {
       team_name: form.team_name.trim(),
       team_type: form.team_type,
-      leader_user_id: Number(form.leader_user_id),
+      leader_user_id: form.leader_user_id ? Number(form.leader_user_id) : null,
       member_ids: form.member_ids.map(Number),
       notes: form.notes?.trim() || null,
     };
@@ -225,17 +221,12 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
   };
 
   const handleDeleteTeam = async (team) => {
-    if (Number(team.member_count) > 0) {
-      Swal.fire(
-        'คำเตือน',
-        `ไม่สามารถลบทีม "${team.team_name}" ได้ เพราะยังมีสมาชิก ${team.member_count} คน`,
-        'warning'
-      );
-      return;
-    }
+    const memberCount = Number(team.member_count) || 0;
     const result = await Swal.fire({
       title: 'ยืนยันการลบทีม?',
-      html: `ลบทีม <b>${team.team_name}</b> ใช่หรือไม่?`,
+      html: memberCount > 0
+        ? `ลบทีม <b>${team.team_name}</b> ใช่หรือไม่?<br/><span style="font-size:13px;color:#6B7280;">ช่างในทีม ${memberCount} คนจะยังคงอยู่ครบ (เปลี่ยนเป็นไม่มีทีม)</span>`
+        : `ลบทีม <b>${team.team_name}</b> ใช่หรือไม่?`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#ef4444',
@@ -246,7 +237,14 @@ export default function TeamManagementModal({ onClose, refreshParent }) {
 
     setDeletingId(team.id);
     try {
-      await api.delete(`/users/teams/${team.id}`);
+      await api.delete(`/users/teams/${team.id}${memberCount > 0 ? '?force=1' : ''}`);
+      Swal.fire({
+        icon: 'success',
+        title: 'ลบทีมเรียบร้อย',
+        text: memberCount > 0 ? `ย้ายช่าง ${memberCount} คนเป็นไม่มีทีมเรียบร้อย (รายชื่อยังอยู่ครบ)` : undefined,
+        timer: 1800,
+        showConfirmButton: false,
+      });
       await fetchAll();
       refreshParent?.();
     } catch (err) {
