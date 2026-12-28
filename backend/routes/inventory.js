@@ -63,6 +63,96 @@ router.get('/monthly-summary', auth, requireRole(ADMIN_ROLES), async (req, res) 
   }
 });
 
+// ── GET /api/inventory/monthly-summary/daily-export ──────────────────────
+// Returns daily dispatch log rows for Excel export matching รายการเบิกสาย 2569.xlsx
+// Query: ?month=YYYY-MM[&team_id=ID|unknown][&user_id=ID|unknown][&categories=cat1,cat2]
+router.get('/monthly-summary/daily-export', auth, requireRole(ADMIN_ROLES), async (req, res) => {
+  const month = req.query.month;
+  if (typeof month !== 'string' || !/^(20\d{2})-(0[1-9]|1[0-2])$/.test(month)) {
+    return res.status(400).json({ error: 'กรุณาเลือกเดือนที่ถูกต้อง' });
+  }
+  const [year, number] = month.split('-').map(Number);
+  const end = number === 12 ? `${year + 1}-01-01` : `${year}-${String(number + 1).padStart(2, '0')}-01`;
+  const validId = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+
+  const conditions = [
+    "il.action = 'dispatch'",
+    'il.created_at >= ?',
+    'il.created_at < ?',
+  ];
+  const params = [`${month}-01`, end];
+
+  if (req.query.user_id !== undefined && req.query.user_id !== '' && req.query.user_id !== 'all') {
+    if (req.query.user_id === 'unknown') {
+      conditions.push('il.to_user_id IS NULL');
+    } else if (validId(req.query.user_id)) {
+      conditions.push('il.to_user_id = ?');
+      params.push(Number(req.query.user_id));
+    } else {
+      return res.status(400).json({ error: 'กรุณาระบุรหัสช่างที่ถูกต้อง' });
+    }
+  }
+
+  if (req.query.team_id !== undefined && req.query.team_id !== '' && req.query.team_id !== 'all') {
+    if (req.query.team_id === 'unknown') {
+      conditions.push('u.team_id IS NULL');
+    } else if (validId(req.query.team_id)) {
+      conditions.push('u.team_id = ?');
+      params.push(Number(req.query.team_id));
+    } else {
+      return res.status(400).json({ error: 'กรุณาระบุรหัสทีมที่ถูกต้อง' });
+    }
+  }
+
+  if (typeof req.query.categories === 'string' && req.query.categories.trim() !== '') {
+    const categoryList = req.query.categories
+      .split(',')
+      .map(c => c.trim())
+      .filter(Boolean);
+    if (categoryList.length > 0) {
+      const placeholders = categoryList.map(() => '?').join(',');
+      conditions.push(`COALESCE(NULLIF(TRIM(p.category), ''), 'ไม่ระบุประเภท') IN (${placeholders})`);
+      params.push(...categoryList);
+    }
+  }
+
+  try {
+    const [rows] = await pool.query(
+      `SELECT il.id,
+              DAY(il.created_at) AS dispatch_day,
+              DATE_FORMAT(il.created_at, '%Y-%m-%d') AS dispatch_date,
+              il.to_user_id AS user_id,
+              u.full_name AS user_name,
+              u.team_id,
+              t.team_name,
+              p.id AS product_id,
+              p.name AS product_name,
+              COALESCE(NULLIF(TRIM(p.category), ''), 'ไม่ระบุประเภท') AS category,
+              pm.id AS model_id,
+              pm.model_name,
+              p.unit,
+              il.quantity
+       FROM inventory_logs il
+       JOIN inventory_items ii ON ii.id = il.item_id
+       JOIN inventory_models pm ON pm.id = ii.model_id
+       JOIN inventory_products p ON p.id = pm.product_id
+       LEFT JOIN users u ON u.id = il.to_user_id
+       LEFT JOIN teams t ON t.id = u.team_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY il.created_at ASC, il.id ASC`,
+      params
+    );
+    res.json(rows.map(row => ({
+      ...row,
+      dispatch_day: Number(row.dispatch_day),
+      quantity: Number(row.quantity),
+    })));
+  } catch (err) {
+    console.error('Monthly daily export error:', err);
+    res.status(500).json({ error: 'ไม่สามารถโหลดข้อมูลสำหรับ Export ได้ กรุณาลองใหม่' });
+  }
+});
+
 // ── GET /api/inventory/equipment-holders ────────────────────────────────
 // Current equipment assigned to each technician. Optional `sn` finds an
 // individual serial number without relying on the item's historical logs.

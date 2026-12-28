@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import InventoryDispatchDetailsModal from "../components/InventoryDispatchDetailsModal";
+import CableDispatchExportModal from "../components/CableDispatchExportModal";
 import {
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   Package,
   RefreshCw,
 } from "lucide-react";
@@ -159,6 +161,7 @@ function MonthPicker({ value, onChange }) {
 
 export default function InventoryMonthlySummaryPage() {
   const [selectedRow, setSelectedRow] = useState(null);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [month, setMonth] = useState(currentMonth);
   const [category, setCategory] = useState("all");
   const [groupBy, setGroupBy] = useState("person");
@@ -241,18 +244,29 @@ export default function InventoryMonthlySummaryPage() {
               ดูว่าใครเบิกสินค้าอะไร จำนวนเท่าไร ในเดือนที่เลือก
             </p>
           </div>
-          <button
-            aria-label="อัปเดตข้อมูล"
-            disabled={loading}
-            onClick={() => {
-              setLoading(true);
-              setError("");
-              setReload((value) => value + 1);
-            }}
-            className="rounded-xl border border-[#E5E7EB] p-3 hover:bg-lime-50 disabled:opacity-40 dark:border-slate-600 dark:hover:bg-slate-800"
-          >
-            <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-black text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-95"
+            >
+              <FileSpreadsheet size={18} />
+              <span className="hidden sm:inline">Export รายการเบิกสาย</span>
+              <span className="sm:hidden">Export</span>
+            </button>
+            <button
+              aria-label="อัปเดตข้อมูล"
+              disabled={loading}
+              onClick={() => {
+                setLoading(true);
+                setError("");
+                setReload((value) => value + 1);
+              }}
+              className="rounded-xl border border-[#E5E7EB] p-3 hover:bg-lime-50 disabled:opacity-40 dark:border-slate-600 dark:hover:bg-slate-800"
+            >
+              <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
+            </button>
+          </div>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MonthPicker value={month} onChange={changeMonth} />
@@ -439,6 +453,15 @@ export default function InventoryMonthlySummaryPage() {
           onClose={() => setSelectedRow(null)}
         />
       )}
+      <CableDispatchExportModal
+        open={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        initialMonth={month}
+        initialRows={rows}
+        initialGroupBy={groupBy}
+        initialRecipient={recipient}
+        initialCategory={category}
+      />
     </section>
   );
 }
