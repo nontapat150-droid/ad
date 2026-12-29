@@ -404,3 +404,165 @@ test('normalizeOrderNo handles exact, missing P, OCR lookalikes, Thai digits/spa
   });
   assert.equal(finding.orderNo, expected);
 });
+
+function makeValidGeminiBody(slot = 1) {
+  return JSON.stringify({
+    candidates: [{
+      finishReason: 'STOP',
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            images: [{
+              slot,
+              quality: 'clear',
+              confidence: 0.95,
+              reviewReason: null,
+              categories: ['job_details'],
+              nonCode: null,
+              l2Location: null,
+              l2Dbm: null,
+              l3Dbm: null,
+              approved: null,
+              cableMeters: null,
+              entryFee: null,
+              serials: [],
+              orderNo: 'P2612231029175484',
+              ttNo: null,
+              orderType: 'New Connection',
+              accessNumber: '8801234567',
+              jobNon: '8801234567',
+              fibreNumber: null,
+              customerName: 'ทดสอบ ระบบ',
+              mainPackage: 'AIS Fibre 500/500',
+              installDate: '2026-12-23',
+              l3Name: null,
+            }],
+          }),
+        }],
+      },
+    }],
+  });
+}
+
+const sampleImg = [{ slot: 1, mime: 'image/jpeg', bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) }];
+
+test('analyzeGeminiImages rotates on 404 (with cooldown) and emergency-falls back unless strictSingleModel is true', async () => {
+  geminiMod.resetModelHealthCache();
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    if (url.includes('gemini-broken-404')) {
+      return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+    }
+    return new Response(makeValidGeminiBody(1), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  // Non-strict: single broken model falls back to emergency core model (gemini-2.5-flash)
+  const out = await geminiMod.analyzeGeminiImages('AIzaTest', 'gemini-broken-404', sampleImg, fakeFetch, 15_000, ['gemini-broken-404']);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].orderNo, 'P2612231029175484');
+  assert.ok(calls[0].includes('gemini-broken-404'));
+  assert.ok(calls[1].includes('gemini-2.5-flash'));
+
+  // Cooldown: subsequent pickRotationOrder pushes unavailable 404 model to the end
+  const nextOrder = geminiMod.pickRotationOrder('gemini-broken-404', ['gemini-broken-404', 'gemini-2.5-flash']);
+  assert.deepEqual(nextOrder, ['gemini-2.5-flash', 'gemini-broken-404']);
+
+  // strictSingleModel: MUST NOT fall back when probing a single model
+  const strictCalls = [];
+  await assert.rejects(
+    () => geminiMod.analyzeGeminiImages(
+      'AIzaTest',
+      'gemini-broken-404',
+      sampleImg,
+      async (url) => {
+        strictCalls.push(url);
+        return new Response(JSON.stringify({ error: { message: 'Model not found' } }), { status: 404 });
+      },
+      15_000,
+      ['gemini-2.5-flash'],
+      { strictSingleModel: true },
+    ),
+    /gemini-broken-404/,
+  );
+  assert.equal(strictCalls.length, 1);
+});
+
+test('analyzeGeminiImages rotates on 429 and on HTTP 200 bad JSON / MAX_TOKENS / missing slots', async () => {
+  geminiMod.resetModelHealthCache();
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(url);
+    if (url.includes('m-429')) {
+      return new Response(JSON.stringify({ error: { message: 'Rate limited' } }), { status: 429 });
+    }
+    if (url.includes('m-bad-json')) {
+      return new Response(JSON.stringify({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{not-json' }] } }],
+      }), { status: 200 });
+    }
+    if (url.includes('m-max-tokens')) {
+      return new Response(JSON.stringify({
+        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{}' }] } }],
+      }), { status: 200 });
+    }
+    if (url.includes('m-missing-slot')) {
+      return new Response(makeValidGeminiBody(99), { status: 200 });
+    }
+    return new Response(makeValidGeminiBody(1), { status: 200 });
+  };
+
+  const out = await geminiMod.analyzeGeminiImages(
+    'AIzaTest',
+    'm-429',
+    sampleImg,
+    fakeFetch,
+    15_000,
+    ['m-429', 'm-bad-json', 'm-max-tokens', 'm-missing-slot', 'gemini-2.5-flash'],
+  );
+  assert.equal(out.length, 1);
+  assert.equal(calls.length, 5);
+  assert.ok(calls[4].includes('gemini-2.5-flash'));
+});
+
+test('analyzeGeminiImages throws immediately on HTTP 401 without rotating and retries 3.x HTTP 400 without thinkingConfig', async () => {
+  geminiMod.resetModelHealthCache();
+  const calls401 = [];
+  await assert.rejects(
+    () => geminiMod.analyzeGeminiImages(
+      'AIzaBadKey',
+      'gemini-2.5-flash',
+      sampleImg,
+      async (url) => {
+        calls401.push(url);
+        return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status: 401 });
+      },
+      15_000,
+      ['gemini-2.5-flash', 'gemini-2.0-flash'],
+    ),
+    /API key/,
+  );
+  assert.equal(calls401.length, 1);
+
+  // HTTP 400 on Gemini 3.x with thinkingConfig retries SAME candidate once without thinkingConfig
+  const bodies = [];
+  const out = await geminiMod.analyzeGeminiImages(
+    'AIzaTest',
+    'gemini-3.8-flash',
+    sampleImg,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      bodies.push(parsed.generationConfig);
+      if (parsed.generationConfig.thinkingConfig) {
+        return new Response(JSON.stringify({ error: { message: 'Invalid thinkingConfig' } }), { status: 400 });
+      }
+      return new Response(makeValidGeminiBody(1), { status: 200 });
+    },
+    15_000,
+    ['gemini-3.8-flash'],
+  );
+  assert.equal(out.length, 1);
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies[0].thinkingConfig);
+  assert.equal(bodies[1].thinkingConfig, undefined);
+});

@@ -1,4 +1,4 @@
-import { Bot, Database, Plus, RefreshCw, Save } from 'lucide-react';
+import { AlertCircle, Bot, CheckCircle2, Database, Plus, RefreshCw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import api from '../../api/axios';
@@ -66,6 +66,7 @@ export function SystemSettingsPanel() {
   const [mode, setMode] = useState('off');
   const [billing, setBilling] = useState(false);
   const [busy, setBusy] = useState('');
+  const [testResults, setTestResults] = useState([]);
   const loadMessage = useFibreMessage();
   const storageMessage = useFibreMessage();
   const geminiMessage = useFibreMessage();
@@ -182,6 +183,7 @@ export function SystemSettingsPanel() {
       applyGeminiSettings(settings);
       setApiKey('');
       setBilling(false);
+      setTestResults([]);
       geminiMessage.inform(removeKey ? 'ลบคีย์และปิดการตรวจรูปแล้ว' : 'บันทึกการตั้งค่า Gemini แล้ว');
     } catch (problem) {
       const detail = problem?.response?.data?.error
@@ -193,16 +195,28 @@ export function SystemSettingsPanel() {
     }
   }
 
-  async function testGemini(compare = false) {
-    setBusy('gemini-test');
+  async function testGemini({ compare = false, testPool = false } = {}) {
+    setBusy(testPool ? 'gemini-pool' : 'gemini-test');
+    setTestResults([]);
     geminiMessage.clear();
     try {
-      const { data } = await api.post(`${endpoint}/gemini-health`, { compare });
-      const results = data?.results || [];
+      const { data } = await api.post(`${endpoint}/gemini-health`, { compare, testPool });
+      const results = Array.isArray(data?.results) ? data.results : [];
+      setTestResults(results);
+      if (!results.length) {
+        geminiMessage.fail(new Error('ทดสอบ Gemini ไม่สำเร็จ'));
+        return;
+      }
+      const passedCount = results.filter((result) => result.checked).length;
+      if (testPool) {
+        if (passedCount > 0) geminiMessage.inform(`ทดสอบครบ ${results.length} รุ่น · ใช้งานได้ ${passedCount}/${results.length} รุ่น`);
+        else geminiMessage.fail(new Error(`ทดสอบครบ ${results.length} รุ่น · ไม่มีรุ่นที่ใช้งานได้`));
+        return;
+      }
       const summary = results
         .map((result) => `${result.model} · ${result.error ?? `อ่านรูปทดสอบได้ ${result.checked} รูป`}`)
         .join(' | ');
-      if (results.some((result) => result.checked)) geminiMessage.inform(summary);
+      if (passedCount > 0) geminiMessage.inform(summary);
       else geminiMessage.fail(new Error(summary || 'ทดสอบ Gemini ไม่สำเร็จ'));
     } catch (problem) {
       geminiMessage.fail(problem);
@@ -452,9 +466,18 @@ export function SystemSettingsPanel() {
                     type="button"
                     className="button secondary"
                     disabled={Boolean(busy)}
-                    onClick={() => void testGemini(true)}
+                    onClick={() => void testGemini({ compare: true })}
                   >
                     เทียบกับ Flash-Lite
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={Boolean(busy)}
+                    onClick={() => void testGemini({ testPool: true })}
+                  >
+                    <RefreshCw size={16} aria-hidden="true" />
+                    {busy === 'gemini-pool' ? 'กำลังทดสอบทุกรุ่น…' : 'ทดสอบทุกรุ่นในชุดสลับ'}
                   </button>
                 </>
               )}
@@ -469,6 +492,47 @@ export function SystemSettingsPanel() {
                 </button>
               )}
             </div>
+            {testResults.length > 0 && (
+              <ul
+                role="list"
+                aria-label="ผลการทดสอบรุ่น Gemini"
+                style={{
+                  listStyle: 'none',
+                  margin: '12px 0 0',
+                  padding: 0,
+                  display: 'grid',
+                  gap: '8px',
+                }}
+              >
+                {testResults.map((result) => {
+                  const ok = Boolean(result.checked);
+                  return (
+                    <li
+                      key={result.model}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        fontSize: '13.5px',
+                        border: ok ? '1px solid #bbf7d0' : '1px solid #fecdd3',
+                        background: ok ? '#f0fdf4' : '#fff1f2',
+                        color: ok ? '#166534' : '#9f1239',
+                      }}
+                    >
+                      {ok
+                        ? <CheckCircle2 size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                        : <AlertCircle size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />}
+                      <div style={{ minWidth: 0, wordBreak: 'break-word' }}>
+                        <strong>{result.model}</strong>{' · '}
+                        {ok ? `ใช้งานได้ (อ่านรูปทดสอบได้ ${result.checked} รูป)` : (result.error || 'ไม่สำเร็จ')}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </form>
         </div>
       )}

@@ -39820,7 +39820,19 @@ function normalizeGeminiModels(models) {
   }
   return out;
 }
+var EMERGENCY_FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash"
+];
+var RATE_LIMIT_COOLDOWN_MS = 6e4;
+var UNAVAILABLE_COOLDOWN_MS = 10 * 6e4;
+var MAX_SINGLE_ATTEMPT_MS = 45e3;
+var MIN_REMAINING_MS = 3e3;
+var KEY_FATAL_403_RE = /api key|invalid|unregistered|suspended/i;
+var MODEL_UNSUPPORTED_400_RE = /not found|not supported|unsupported|unknown model|invalid model/i;
 var rateLimitedUntil = /* @__PURE__ */ new Map();
+var modelUnavailableUntil = /* @__PURE__ */ new Map();
 var resultSchema = external_exports.object({
   images: external_exports.array(external_exports.object({
     slot: external_exports.number().int(),
@@ -39957,9 +39969,15 @@ function pickRotationOrder(primaryModel, customModels) {
   const pool = normalizedCustom.length ? normalizedCustom : [...GEMINI_ROTATION_MODELS];
   const all = [...new Set([primaryModel, ...pool].map((m) => m.trim()).filter(Boolean))];
   const now = Date.now();
-  const ready = all.filter((item) => (rateLimitedUntil.get(item) ?? 0) <= now);
-  const cooling = all.filter((item) => (rateLimitedUntil.get(item) ?? 0) > now);
-  return ready.length ? [...ready, ...cooling] : all;
+  const ready = [];
+  const cooling = [];
+  const unavailable = [];
+  for (const item of all) {
+    if ((modelUnavailableUntil.get(item) ?? 0) > now) unavailable.push(item);
+    else if ((rateLimitedUntil.get(item) ?? 0) > now) cooling.push(item);
+    else ready.push(item);
+  }
+  return [...ready, ...cooling, ...unavailable];
 }
 var THAI_DIGIT_MAP = {
   "\u0E50": "0",
@@ -40100,7 +40118,7 @@ function normalizeGeminiFinding(finding) {
     serials: deduplicateSerials(finding.serials)
   };
 }
-async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeoutMs = 95e3, customModels) {
+async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeoutMs = 95e3, customModels, options) {
   if (!images.length) return [];
   if (!GEMINI_MODEL_NAME.test(model)) throw new GeminiError("\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E38\u0E48\u0E19 Gemini \u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
   if (images.length > 30 || images.reduce((size, image) => size + image.bytes.byteLength, 0) > 105e5) {
@@ -40110,12 +40128,19 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
     { text: "Image slot " + image.slot + "." },
     { inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }
   ])];
-  const candidates = pickRotationOrder(model, customModels);
+  const strictSingle = options?.strictSingleModel === true;
+  const candidates = strictSingle ? [model] : [.../* @__PURE__ */ new Set([...pickRotationOrder(model, customModels), ...EMERGENCY_FALLBACK_MODELS])];
+  const deadline = Date.now() + timeoutMs;
+  const bySlot = new Map(images.map((image) => [image.slot, image]));
   let lastError;
-  let response;
   for (const candidate of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_REMAINING_MS) {
+      lastError = lastError ?? new GeminiError("\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D Gemini \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
+      break;
+    }
     const url2 = `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
-    const options = {
+    const makeRequestOptions = (useThinkingLow2, attemptTimeoutMs) => ({
       method: "POST",
       headers: geminiHeaders(apiKey, { "Content-Type": "application/json" }),
       body: JSON.stringify({
@@ -40125,78 +40150,127 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
           responseMimeType: "application/json",
           responseJsonSchema,
           maxOutputTokens: 8192,
-          ...supportsThinkingLevelLow(candidate) ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}
+          ...useThinkingLow2 ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}
         }
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.max(1e3, attemptTimeoutMs)),
       cache: "no-store"
-    };
+    });
+    let useThinkingLow = supportsThinkingLevelLow(candidate);
+    let retriedWithoutThinking = false;
+    let response;
     try {
-      response = await request(url2, options);
-      if ([500, 502, 503, 504].includes(response.status)) {
+      const attemptTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+      response = await request(url2, makeRequestOptions(useThinkingLow, attemptTimeout));
+      if ([500, 502, 503, 504].includes(response.status) && deadline - Date.now() > 4500) {
         await response.body?.cancel().catch(() => {
         });
         await new Promise((resolve2) => setTimeout(resolve2, 1200 + Math.random() * 600));
-        response = await request(url2, options);
+        const retryTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+        if (retryTimeout >= MIN_REMAINING_MS) {
+          response = await request(url2, makeRequestOptions(useThinkingLow, retryTimeout));
+        }
+      }
+      if (response.status === 400 && useThinkingLow && !retriedWithoutThinking && deadline - Date.now() >= MIN_REMAINING_MS) {
+        retriedWithoutThinking = true;
+        useThinkingLow = false;
+        await response.body?.cancel().catch(() => {
+        });
+        console.warn(`[gemini] model=${candidate} status=400 retrying without thinkingConfig`);
+        const retryTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+        response = await request(url2, makeRequestOptions(false, retryTimeout));
       }
     } catch (error62) {
       if (error62 instanceof Error && error62.name === "TimeoutError") {
+        console.warn(`[gemini] model=${candidate} timeout`);
         lastError = new GeminiError("\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D Gemini \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
         continue;
       }
+      console.warn(`[gemini] model=${candidate} network_error`);
       lastError = new GeminiError("\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Gemini \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
       continue;
     }
-    if (response.ok) break;
-    const errPayload = await response.json().catch(() => null);
-    const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
-    if (response.status === 401 || response.status === 403) {
+    if (!response.ok) {
+      const errPayload = await response.json().catch(() => null);
+      const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
+      if (response.status === 401) {
+        console.warn(`[gemini] model=${candidate} status=401${safeReason ? " reason=" + safeReason : ""}`);
+        throw new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C");
+      }
+      if (response.status === 403) {
+        console.warn(`[gemini] model=${candidate} status=403${safeReason ? " reason=" + safeReason : ""}`);
+        if (KEY_FATAL_403_RE.test(safeReason)) {
+          throw new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C");
+        }
+        lastError = new GeminiError(`\u0E23\u0E38\u0E48\u0E19 Gemini "${candidate}" \u0E44\u0E21\u0E48\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19 (HTTP 403${safeReason ? ": " + safeReason : ""})`);
+        continue;
+      }
+      if (response.status === 429) {
+        rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+        console.warn(`[gemini] model=${candidate} status=429 rate_limited`);
+        lastError = new GeminiError("\u0E42\u0E04\u0E27\u0E15\u0E32 Gemini \u0E40\u0E15\u0E47\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E23\u0E35\u0E22\u0E01\u0E16\u0E35\u0E48\u0E40\u0E01\u0E34\u0E19\u0E44\u0E1B \u0E25\u0E2D\u0E07\u0E43\u0E2B\u0E21\u0E48\u0E20\u0E32\u0E22\u0E2B\u0E25\u0E31\u0E07");
+        continue;
+      }
+      if (response.status === 404) {
+        modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
+        console.warn(`[gemini] model=${candidate} status=404${safeReason ? " reason=" + safeReason : ""}`);
+        lastError = new GeminiError(`\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E23\u0E38\u0E48\u0E19 Gemini "${candidate}" \u0E44\u0E21\u0E48\u0E44\u0E14\u0E49`);
+        continue;
+      }
+      if (response.status === 400) {
+        if (MODEL_UNSUPPORTED_400_RE.test(safeReason)) {
+          modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
+        }
+        console.warn(`[gemini] model=${candidate} status=400${safeReason ? " reason=" + safeReason : ""}`);
+        lastError = new GeminiError(`Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E38\u0E48\u0E19 "${candidate}" (HTTP 400${safeReason ? ": " + safeReason : ""})`);
+        continue;
+      }
+      if (response.status >= 500) {
+        console.warn(`[gemini] model=${candidate} status=${response.status}`);
+        lastError = new GeminiError("Gemini \u0E22\u0E31\u0E07\u0E15\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 (" + response.status + ") \u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E42\u0E2B\u0E25\u0E14\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E2D\u0E22\u0E39\u0E48 \u0E01\u0E14\u0E43\u0E2B\u0E49 AI \u0E2D\u0E48\u0E32\u0E19\u0E23\u0E39\u0E1B\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
+        continue;
+      }
       console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? " reason=" + safeReason : ""}`);
-      throw new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C");
-    }
-    if (response.status === 429) {
-      rateLimitedUntil.set(candidate, Date.now() + 6e4);
-      lastError = new GeminiError("\u0E42\u0E04\u0E27\u0E15\u0E32 Gemini \u0E40\u0E15\u0E47\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E23\u0E35\u0E22\u0E01\u0E16\u0E35\u0E48\u0E40\u0E01\u0E34\u0E19\u0E44\u0E1B \u0E25\u0E2D\u0E07\u0E43\u0E2B\u0E21\u0E48\u0E20\u0E32\u0E22\u0E2B\u0E25\u0E31\u0E07");
+      lastError = new GeminiError(`Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E38\u0E48\u0E19 "${candidate}" (HTTP ${response.status}${safeReason ? ": " + safeReason : ""})`);
       continue;
     }
-    if (response.status === 404) {
-      console.warn(`[gemini] model=${candidate} status=404${safeReason ? " reason=" + safeReason : ""}`);
-      lastError = new GeminiError(`\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E23\u0E38\u0E48\u0E19 Gemini "${candidate}" \u0E44\u0E21\u0E48\u0E44\u0E14\u0E49`);
+    const data = await response.json().catch(() => null);
+    if (!data) {
+      console.warn(`[gemini] model=${candidate} invalid_output=unreadable_body`);
+      lastError = new GeminiError("Gemini \u0E15\u0E2D\u0E1A\u0E01\u0E25\u0E31\u0E1A\u0E14\u0E49\u0E27\u0E22\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
       continue;
     }
-    if (response.status >= 500) {
-      lastError = new GeminiError("Gemini \u0E22\u0E31\u0E07\u0E15\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 (" + response.status + ") \u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E42\u0E2B\u0E25\u0E14\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E2D\u0E22\u0E39\u0E48 \u0E01\u0E14\u0E43\u0E2B\u0E49 AI \u0E2D\u0E48\u0E32\u0E19\u0E23\u0E39\u0E1B\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
+    const result = data.candidates?.[0];
+    const answer = result?.content?.parts?.filter((item) => !item.thought).map((item) => item.text ?? "").join("");
+    if (!answer || result?.finishReason !== "STOP") {
+      console.warn(`[gemini] model=${candidate} invalid_output=finish_${result?.finishReason ?? "missing"}`);
+      lastError = new GeminiError("Gemini \u0E04\u0E37\u0E19\u0E1C\u0E25\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
       continue;
     }
-    console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? " reason=" + safeReason : ""}`);
-    lastError = new GeminiError(`Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E38\u0E48\u0E19 "${candidate}" (HTTP ${response.status}${safeReason ? ": " + safeReason : ""})`);
+    let findings;
+    try {
+      findings = resultSchema.parse(JSON.parse(answer)).images;
+    } catch {
+      console.warn(`[gemini] model=${candidate} invalid_output=schema_or_json`);
+      lastError = new GeminiError("\u0E1C\u0E25\u0E08\u0E32\u0E01 Gemini \u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
+      continue;
+    }
+    const received = new Set(findings.map((finding) => finding.slot));
+    if (findings.length !== images.length || images.some((image) => !received.has(image.slot))) {
+      console.warn(`[gemini] model=${candidate} invalid_output=missing_slots(${findings.length}/${images.length})`);
+      lastError = new GeminiError("Gemini \u0E2A\u0E48\u0E07\u0E1C\u0E25\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01\u0E20\u0E32\u0E1E \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
+      continue;
+    }
+    return findings.map((rawFinding) => {
+      const finding = normalizeGeminiFinding(rawFinding);
+      const image = bySlot.get(finding.slot);
+      if (!finding.categories.includes("l3") || image?.mime !== "image/jpeg") return finding;
+      const decoded = readL3Barcode(image.bytes);
+      if (!decoded) return finding;
+      return { ...finding, l3Name: decoded, l3NameConflict: false };
+    });
   }
-  if (!response?.ok) throw lastError ?? new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E23\u0E38\u0E48\u0E19\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49");
-  const data = await response.json().catch(() => {
-    throw new GeminiError("Gemini \u0E15\u0E2D\u0E1A\u0E01\u0E25\u0E31\u0E1A\u0E14\u0E49\u0E27\u0E22\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E40\u0E1B\u0E34\u0E14\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
-  });
-  const result = data.candidates?.[0];
-  const answer = result?.content?.parts?.filter((item) => !item.thought).map((item) => item.text ?? "").join("");
-  if (!answer || result?.finishReason !== "STOP") throw new GeminiError("Gemini \u0E04\u0E37\u0E19\u0E1C\u0E25\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
-  let findings;
-  try {
-    findings = resultSchema.parse(JSON.parse(answer)).images;
-  } catch {
-    throw new GeminiError("\u0E1C\u0E25\u0E08\u0E32\u0E01 Gemini \u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
-  }
-  const received = new Set(findings.map((finding) => finding.slot));
-  if (findings.length !== images.length || images.some((image) => !received.has(image.slot))) {
-    throw new GeminiError("Gemini \u0E2A\u0E48\u0E07\u0E1C\u0E25\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01\u0E20\u0E32\u0E1E \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
-  }
-  const bySlot = new Map(images.map((image) => [image.slot, image]));
-  return findings.map((rawFinding) => {
-    const finding = normalizeGeminiFinding(rawFinding);
-    const image = bySlot.get(finding.slot);
-    if (!finding.categories.includes("l3") || image?.mime !== "image/jpeg") return finding;
-    const decoded = readL3Barcode(image.bytes);
-    if (!decoded) return finding;
-    return { ...finding, l3Name: decoded, l3NameConflict: false };
-  });
+  throw lastError ?? new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E23\u0E38\u0E48\u0E19\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49");
 }
 var colNorm = (value) => value.normalize("NFKC").replace(/[\s._/-]+/gu, "").toLowerCase();
 var TARGET_COLUMN_DESCRIPTIONS = HEADERS.slice(1).map((header, offset) => ({
@@ -40305,14 +40379,17 @@ async function mapExcelColumnsWithGemini(config2, sourceColumns) {
     "Target columns: " + JSON.stringify(TARGET_COLUMN_DESCRIPTIONS),
     "Source sheet columns & samples: " + JSON.stringify(sourceColumns)
   ].join("\n");
-  const candidates = pickRotationOrder(config2.model, config2.models);
+  const candidates = [.../* @__PURE__ */ new Set([...pickRotationOrder(config2.model, config2.models), ...EMERGENCY_FALLBACK_MODELS])];
+  const deadline = Date.now() + 25e3;
   for (const candidate of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_REMAINING_MS) break;
     const response = await fetch(
       `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
       {
         method: "POST",
         headers: geminiHeaders(config2.apiKey, { "Content-Type": "application/json" }),
-        signal: AbortSignal.timeout(25e3),
+        signal: AbortSignal.timeout(Math.min(25e3, remaining)),
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: {
@@ -40325,14 +40402,19 @@ async function mapExcelColumnsWithGemini(config2, sourceColumns) {
       }
     ).catch(() => null);
     if (!response?.ok) {
-      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + 6e4);
+      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      if (response?.status === 404) modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
       await response?.body?.cancel().catch(() => {
       });
       continue;
     }
     const data = await response.json().catch(() => null);
-    const answer = data?.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
-    if (!answer) continue;
+    const candidateResult = data?.candidates?.[0];
+    const answer = candidateResult?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("");
+    if (!answer || candidateResult?.finishReason && candidateResult.finishReason !== "STOP") {
+      console.warn(`[gemini] model=${candidate} map_invalid_output=finish_${candidateResult?.finishReason ?? "missing"}`);
+      continue;
+    }
     try {
       const parsed = columnMapResponseSchema.parse(JSON.parse(answer));
       const mapping = {};
@@ -40346,6 +40428,7 @@ async function mapExcelColumnsWithGemini(config2, sourceColumns) {
         return { mapping, notes: parsed.notes, usedAi: true };
       }
     } catch {
+      console.warn(`[gemini] model=${candidate} map_invalid_output=schema_or_json`);
       continue;
     }
   }
@@ -41933,9 +42016,9 @@ function jobNonCodes(job, review = currentAiReview(job)) {
   const legacy = review?.checks?.find((check3) => check3.category === "non")?.summary.match(/^พบ NON ([A-Z0-9]{4,60})(?: |$)/u)?.[1];
   return [...new Set([note, ...review?.nonCodes ?? [legacy]].map(normalizeNonCode).filter(Boolean))];
 }
-function shouldAnalyzeGemini(review, model, retry = false) {
+function shouldAnalyzeGemini(review, _model, retry = false) {
   if (review?.state === "running") return Date.now() - Date.parse(review.startedAt) >= GEMINI_JOB_LEASE_MS;
-  return retry || !review || review.model !== model;
+  return retry || !review || review.state === "error";
 }
 function isRetryableAnalysisError(error62) {
   if (error62 instanceof PilotError) return error62.status === 503 || error62.status === 429;
@@ -43692,17 +43775,29 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
   router.post("/admin/settings/gemini-health", ...adminGuard, asyncRoute(async (req, res) => {
     const config2 = await currentGemini();
     if (!config2) throw new PilotError("\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E1B\u0E34\u0E14 Gemini \u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B", 503);
-    const { compare } = external_exports.object({ compare: external_exports.boolean().optional() }).parse(req.body ?? {});
+    const { compare, testPool } = external_exports.object({
+      compare: external_exports.boolean().optional(),
+      testPool: external_exports.boolean().optional()
+    }).parse(req.body ?? {});
     const testImage = (0, import_jpeg_js2.encode)({ width: 128, height: 128, data: Buffer.alloc(128 * 128 * 4, 255) }, 85).data;
-    const models = compare ? [.../* @__PURE__ */ new Set([config2.model, GEMINI_FALLBACK_TEST_MODEL])] : [config2.model];
+    const models = testPool ? [...new Set(config2.models?.length ? config2.models : [config2.model])] : compare ? [.../* @__PURE__ */ new Set([config2.model, GEMINI_FALLBACK_TEST_MODEL])] : [config2.model];
+    const timeoutMs = testPool ? 25e3 : 3e4;
     const results = await Promise.all(models.map(async (model) => {
       try {
-        const items = await analyzeGeminiImages(config2.apiKey, model, [{ slot: 1, mime: "image/jpeg", bytes: testImage }], fetch, 3e4);
+        const items = await analyzeGeminiImages(
+          config2.apiKey,
+          model,
+          [{ slot: 1, mime: "image/jpeg", bytes: testImage }],
+          fetch,
+          timeoutMs,
+          void 0,
+          { strictSingleModel: true }
+        );
         return { model, checked: items.length };
       } catch (error62) {
         return {
           model,
-          error: error62 instanceof GeminiError ? error62.message : error62 instanceof Error && error62.name === "TimeoutError" ? "\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D\u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E08\u0E32\u0E01 Gemini (30 \u0E27\u0E34\u0E19\u0E32\u0E17\u0E35)" : "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Gemini \u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"
+          error: error62 instanceof GeminiError ? error62.message : error62 instanceof Error && error62.name === "TimeoutError" ? `\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D\u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E08\u0E32\u0E01 Gemini (${timeoutMs / 1e3} \u0E27\u0E34\u0E19\u0E32\u0E17\u0E35)` : "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Gemini \u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"
         };
       }
     }));

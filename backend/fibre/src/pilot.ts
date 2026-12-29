@@ -71,9 +71,9 @@ function jobNonCodes(job: StoredJob, review = currentAiReview(job)) {
   return [...new Set([note, ...(review?.nonCodes ?? [legacy])].map(normalizeNonCode).filter(Boolean))];
 }
 
-export function shouldAnalyzeGemini(review: GeminiReview | undefined, model: string, retry = false) {
+export function shouldAnalyzeGemini(review: GeminiReview | undefined, _model: string, retry = false) {
   if (review?.state === 'running') return Date.now() - Date.parse(review.startedAt) >= GEMINI_JOB_LEASE_MS;
-  return retry || !review || review.model !== model;
+  return retry || !review || review.state === 'error';
 }
 
 function isRetryableAnalysisError(error: unknown): boolean {

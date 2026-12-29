@@ -23,6 +23,7 @@ function loadTsModule(relPath) {
 }
 
 const { summarizeGemini } = loadTsModule('ai-review.ts');
+const { shouldAnalyzeGemini } = loadTsModule('pilot.ts');
 
 function makeEvidence(count) {
   return Array.from({ length: count }, (_, i) => ({
@@ -264,6 +265,23 @@ test('truncated-only Order No. triggers incomplete 17-char reviewFlags warning a
   assert.equal(result.photoData.fields.orderNo, '2612231029');
   assert.equal(result.needsReview, true);
   assert.ok((result.reviewFlags ?? []).includes('เลข Order No. "2612231029" ไม่ครบ 17 หลัก (ปกติขึ้นต้น P + ตัวเลข 16 หลัก เช่น P2612231029175484) — กรุณาตรวจสอบ'));
+});
+
+test('shouldAnalyzeGemini skips completed reviews after model switch unless retry or error', () => {
+  const completedReview = {
+    state: 'complete',
+    model: 'gemini-2.5-flash',
+    startedAt: new Date().toISOString(),
+  };
+  assert.equal(shouldAnalyzeGemini(completedReview, 'gemini-2.5-flash-lite', false), false);
+  assert.equal(shouldAnalyzeGemini(completedReview, 'gemini-2.5-flash-lite', true), true);
+  assert.equal(shouldAnalyzeGemini(undefined, 'gemini-2.5-flash-lite', false), true);
+  assert.equal(shouldAnalyzeGemini({
+    state: 'error',
+    model: 'gemini-2.5-flash',
+    startedAt: new Date().toISOString(),
+    error: 'failed',
+  }, 'gemini-2.5-flash-lite', false), true);
 });
 
 test('admin full re-analyze updates Order No. and NON on pending_match photoOnly job and auto-matches Excel row', async () => {

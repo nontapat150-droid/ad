@@ -38,7 +38,27 @@ export function normalizeGeminiModels(models?: string[]): string[] {
   return out;
 }
 
+const EMERGENCY_FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+] as const;
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const UNAVAILABLE_COOLDOWN_MS = 10 * 60_000;
+const MAX_SINGLE_ATTEMPT_MS = 45_000;
+const MIN_REMAINING_MS = 3_000;
+const KEY_FATAL_403_RE = /api key|invalid|unregistered|suspended/i;
+const MODEL_UNSUPPORTED_400_RE = /not found|not supported|unsupported|unknown model|invalid model/i;
+
 const rateLimitedUntil = new Map<string, number>();
+const modelUnavailableUntil = new Map<string, number>();
+
+export function resetModelHealthCache() {
+  rateLimitedUntil.clear();
+  modelUnavailableUntil.clear();
+}
+
+export type AnalyzeGeminiOptions = { strictSingleModel?: boolean };
 export type GeminiSettings = { apiKey?: string | null; model?: string; models?: string[]; mode?: 'off' | 'demo' | 'production' };
 type GeminiEnvironment = Record<string, string | undefined>;
 export type GeminiImage = { slot: number; mime: string; bytes: Buffer };
@@ -188,9 +208,15 @@ export function pickRotationOrder(primaryModel: string, customModels?: string[])
   const pool = normalizedCustom.length ? normalizedCustom : [...GEMINI_ROTATION_MODELS];
   const all = [...new Set([primaryModel, ...pool].map(m => m.trim()).filter(Boolean))];
   const now = Date.now();
-  const ready = all.filter(item => (rateLimitedUntil.get(item) ?? 0) <= now);
-  const cooling = all.filter(item => (rateLimitedUntil.get(item) ?? 0) > now);
-  return ready.length ? [...ready, ...cooling] : all;
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  const unavailable: string[] = [];
+  for (const item of all) {
+    if ((modelUnavailableUntil.get(item) ?? 0) > now) unavailable.push(item);
+    else if ((rateLimitedUntil.get(item) ?? 0) > now) cooling.push(item);
+    else ready.push(item);
+  }
+  return [...ready, ...cooling, ...unavailable];
 }
 
 const THAI_DIGIT_MAP: Record<string, string> = {
@@ -362,6 +388,7 @@ export async function analyzeGeminiImages(
   apiKey: string, model: string, images: GeminiImage[], request: typeof fetch = fetch,
   timeoutMs = 95_000,
   customModels?: string[],
+  options?: AnalyzeGeminiOptions,
 ): Promise<GeminiFinding[]> {
   if (!images.length) return [];
   if (!GEMINI_MODEL_NAME.test(model)) throw new GeminiError('ชื่อรุ่น Gemini ในไฟล์ตั้งค่าไม่ถูกต้อง');
@@ -372,12 +399,22 @@ export async function analyzeGeminiImages(
     { text: 'Image slot ' + image.slot + '.' },
     { inlineData: { mimeType: image.mime, data: image.bytes.toString('base64') } },
   ])];
-  const candidates = pickRotationOrder(model, customModels);
+  const strictSingle = options?.strictSingleModel === true;
+  const candidates = strictSingle
+    ? [model]
+    : [...new Set([...pickRotationOrder(model, customModels), ...EMERGENCY_FALLBACK_MODELS])];
+  const deadline = Date.now() + timeoutMs;
+  const bySlot = new Map(images.map(image => [image.slot, image]));
   let lastError: GeminiError | undefined;
-  let response: Response | undefined;
+
   for (const candidate of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_REMAINING_MS) {
+      lastError = lastError ?? new GeminiError('หมดเวลารอ Gemini ลองตรวจรูปอีกครั้ง');
+      break;
+    }
     const url = `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
-    const options: RequestInit = {
+    const makeRequestOptions = (useThinkingLow: boolean, attemptTimeoutMs: number): RequestInit => ({
       method: 'POST',
       headers: geminiHeaders(apiKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -385,74 +422,134 @@ export async function analyzeGeminiImages(
         generationConfig: {
           temperature: 0,
           responseMimeType: 'application/json', responseJsonSchema, maxOutputTokens: 8192,
-          ...(supportsThinkingLevelLow(candidate) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+          ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
         },
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.max(1_000, attemptTimeoutMs)),
       cache: 'no-store',
-    };
+    });
+
+    let useThinkingLow = supportsThinkingLevelLow(candidate);
+    let retriedWithoutThinking = false;
+    let response: Response | undefined;
     try {
-      response = await request(url, options);
-      if ([500, 502, 503, 504].includes(response.status)) {
+      const attemptTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+      response = await request(url, makeRequestOptions(useThinkingLow, attemptTimeout));
+      if ([500, 502, 503, 504].includes(response.status) && deadline - Date.now() > 4_500) {
         await response.body?.cancel().catch(() => {});
         await new Promise(resolve => setTimeout(resolve, 1200 + Math.random() * 600));
-        response = await request(url, options);
+        const retryTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+        if (retryTimeout >= MIN_REMAINING_MS) {
+          response = await request(url, makeRequestOptions(useThinkingLow, retryTimeout));
+        }
+      }
+      // On HTTP 400 with Gemini 3.x thinkingConfig, retry this same candidate ONCE without thinkingConfig
+      if (response.status === 400 && useThinkingLow && !retriedWithoutThinking && deadline - Date.now() >= MIN_REMAINING_MS) {
+        retriedWithoutThinking = true;
+        useThinkingLow = false;
+        await response.body?.cancel().catch(() => {});
+        console.warn(`[gemini] model=${candidate} status=400 retrying without thinkingConfig`);
+        const retryTimeout = Math.min(MAX_SINGLE_ATTEMPT_MS, deadline - Date.now());
+        response = await request(url, makeRequestOptions(false, retryTimeout));
       }
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
+        console.warn(`[gemini] model=${candidate} timeout`);
         lastError = new GeminiError('หมดเวลารอ Gemini ลองตรวจรูปอีกครั้ง');
         continue;
       }
+      console.warn(`[gemini] model=${candidate} network_error`);
       lastError = new GeminiError('เชื่อมต่อ Gemini ไม่สำเร็จ กรุณาลองอีกครั้ง');
       continue;
     }
-    if (response.ok) break;
-    const errPayload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
-    const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
-    if (response.status === 401 || response.status === 403) {
+
+    if (!response.ok) {
+      const errPayload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
+      const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
+      if (response.status === 401) {
+        console.warn(`[gemini] model=${candidate} status=401${safeReason ? ' reason=' + safeReason : ''}`);
+        throw new GeminiError('Gemini ปฏิเสธสิทธิ์ ตรวจ API key และสิทธิ์ของโปรเจกต์');
+      }
+      if (response.status === 403) {
+        console.warn(`[gemini] model=${candidate} status=403${safeReason ? ' reason=' + safeReason : ''}`);
+        if (KEY_FATAL_403_RE.test(safeReason)) {
+          throw new GeminiError('Gemini ปฏิเสธสิทธิ์ ตรวจ API key และสิทธิ์ของโปรเจกต์');
+        }
+        lastError = new GeminiError(`รุ่น Gemini "${candidate}" ไม่มีสิทธิ์ใช้งาน (HTTP 403${safeReason ? ': ' + safeReason : ''})`);
+        continue;
+      }
+      if (response.status === 429) {
+        rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+        console.warn(`[gemini] model=${candidate} status=429 rate_limited`);
+        lastError = new GeminiError('โควตา Gemini เต็มหรือเรียกถี่เกินไป ลองใหม่ภายหลัง');
+        continue;
+      }
+      if (response.status === 404) {
+        modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
+        console.warn(`[gemini] model=${candidate} status=404${safeReason ? ' reason=' + safeReason : ''}`);
+        lastError = new GeminiError(`โปรเจกต์นี้เปิดใช้รุ่น Gemini "${candidate}" ไม่ได้`);
+        continue;
+      }
+      if (response.status === 400) {
+        if (MODEL_UNSUPPORTED_400_RE.test(safeReason)) {
+          modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
+        }
+        console.warn(`[gemini] model=${candidate} status=400${safeReason ? ' reason=' + safeReason : ''}`);
+        lastError = new GeminiError(`Gemini ปฏิเสธคำขอสำหรับรุ่น "${candidate}" (HTTP 400${safeReason ? ': ' + safeReason : ''})`);
+        continue;
+      }
+      if (response.status >= 500) {
+        console.warn(`[gemini] model=${candidate} status=${response.status}`);
+        lastError = new GeminiError('Gemini ยังตอบไม่ได้ (' + response.status + ') รูปที่อัปโหลดแล้วยังอยู่ กดให้ AI อ่านรูปเพื่อลองอีกครั้ง');
+        continue;
+      }
       console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? ' reason=' + safeReason : ''}`);
-      throw new GeminiError('Gemini ปฏิเสธสิทธิ์ ตรวจ API key และสิทธิ์ของโปรเจกต์');
-    }
-    if (response.status === 429) {
-      rateLimitedUntil.set(candidate, Date.now() + 60_000);
-      lastError = new GeminiError('โควตา Gemini เต็มหรือเรียกถี่เกินไป ลองใหม่ภายหลัง');
+      lastError = new GeminiError(`Gemini ปฏิเสธคำขอสำหรับรุ่น "${candidate}" (HTTP ${response.status}${safeReason ? ': ' + safeReason : ''})`);
       continue;
     }
-    if (response.status === 404) {
-      console.warn(`[gemini] model=${candidate} status=404${safeReason ? ' reason=' + safeReason : ''}`);
-      lastError = new GeminiError(`โปรเจกต์นี้เปิดใช้รุ่น Gemini "${candidate}" ไม่ได้`);
+
+    // Validate HTTP 200 payload INSIDE loop so bad JSON / non-STOP / missing slots rotate to next candidate
+    const data = await response.json().catch(() => null) as {
+      candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+    } | null;
+    if (!data) {
+      console.warn(`[gemini] model=${candidate} invalid_output=unreadable_body`);
+      lastError = new GeminiError('Gemini ตอบกลับด้วยข้อมูลที่เปิดอ่านไม่ได้ กรุณาลองอีกครั้ง');
       continue;
     }
-    if (response.status >= 500) {
-      lastError = new GeminiError('Gemini ยังตอบไม่ได้ (' + response.status + ') รูปที่อัปโหลดแล้วยังอยู่ กดให้ AI อ่านรูปเพื่อลองอีกครั้ง');
+    const result = data.candidates?.[0];
+    const answer = result?.content?.parts?.filter(item => !item.thought).map(item => item.text ?? '').join('');
+    if (!answer || result?.finishReason !== 'STOP') {
+      console.warn(`[gemini] model=${candidate} invalid_output=finish_${result?.finishReason ?? 'missing'}`);
+      lastError = new GeminiError('Gemini คืนผลไม่ครบ ลองตรวจรูปอีกครั้ง');
       continue;
     }
-    console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? ' reason=' + safeReason : ''}`);
-    lastError = new GeminiError(`Gemini ปฏิเสธคำขอสำหรับรุ่น "${candidate}" (HTTP ${response.status}${safeReason ? ': ' + safeReason : ''})`);
+    let findings: GeminiFinding[];
+    try {
+      findings = resultSchema.parse(JSON.parse(answer)).images;
+    } catch {
+      console.warn(`[gemini] model=${candidate} invalid_output=schema_or_json`);
+      lastError = new GeminiError('ผลจาก Gemini อ่านไม่ได้ ลองตรวจรูปอีกครั้ง');
+      continue;
+    }
+    const received = new Set(findings.map(finding => finding.slot));
+    if (findings.length !== images.length || images.some(image => !received.has(image.slot))) {
+      console.warn(`[gemini] model=${candidate} invalid_output=missing_slots(${findings.length}/${images.length})`);
+      lastError = new GeminiError('Gemini ส่งผลกลับมาไม่ครบทุกภาพ ลองตรวจรูปอีกครั้ง');
+      continue;
+    }
+
+    return findings.map(rawFinding => {
+      const finding = normalizeGeminiFinding(rawFinding);
+      const image = bySlot.get(finding.slot);
+      if (!finding.categories.includes('l3') || image?.mime !== 'image/jpeg') return finding;
+      const decoded = readL3Barcode(image.bytes);
+      if (!decoded) return finding;
+      return { ...finding, l3Name: decoded, l3NameConflict: false };
+    });
   }
-  if (!response?.ok) throw lastError ?? new GeminiError('Gemini ปฏิเสธคำขอ ตรวจ API key และรุ่นที่ตั้งค่าไว้');
-  const data = await response.json().catch(() => {
-    throw new GeminiError('Gemini ตอบกลับด้วยข้อมูลที่เปิดอ่านไม่ได้ กรุณาลองอีกครั้ง');
-  }) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
-  const result = data.candidates?.[0];
-  const answer = result?.content?.parts?.filter(item => !item.thought).map(item => item.text ?? '').join('');
-  if (!answer || result?.finishReason !== 'STOP') throw new GeminiError('Gemini คืนผลไม่ครบ ลองตรวจรูปอีกครั้ง');
-  let findings: GeminiFinding[];
-  try { findings = resultSchema.parse(JSON.parse(answer)).images; }
-  catch { throw new GeminiError('ผลจาก Gemini อ่านไม่ได้ ลองตรวจรูปอีกครั้ง'); }
-  const received = new Set(findings.map(finding => finding.slot));
-  if (findings.length !== images.length || images.some(image => !received.has(image.slot))) {
-    throw new GeminiError('Gemini ส่งผลกลับมาไม่ครบทุกภาพ ลองตรวจรูปอีกครั้ง');
-  }
-  const bySlot = new Map(images.map(image => [image.slot, image]));
-  return findings.map(rawFinding => {
-    const finding = normalizeGeminiFinding(rawFinding);
-    const image = bySlot.get(finding.slot);
-    if (!finding.categories.includes('l3') || image?.mime !== 'image/jpeg') return finding;
-    const decoded = readL3Barcode(image.bytes);
-    if (!decoded) return finding;
-    return { ...finding, l3Name: decoded, l3NameConflict: false };
-  });
+
+  throw lastError ?? new GeminiError('Gemini ปฏิเสธคำขอ ตรวจ API key และรุ่นที่ตั้งค่าไว้');
 }
 
 const colNorm = (value: string) => value.normalize('NFKC').replace(/[\s._/-]+/gu, '').toLowerCase();
@@ -571,14 +668,17 @@ export async function mapExcelColumnsWithGemini(
     'Source sheet columns & samples: ' + JSON.stringify(sourceColumns),
   ].join('\n');
 
-  const candidates = pickRotationOrder(config.model, config.models);
+  const candidates = [...new Set([...pickRotationOrder(config.model, config.models), ...EMERGENCY_FALLBACK_MODELS])];
+  const deadline = Date.now() + 25_000;
   for (const candidate of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_REMAINING_MS) break;
     const response = await fetch(
       `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
       {
         method: 'POST',
         headers: geminiHeaders(config.apiKey, { 'Content-Type': 'application/json' }),
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(Math.min(25_000, remaining)),
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
@@ -591,15 +691,20 @@ export async function mapExcelColumnsWithGemini(
       },
     ).catch(() => null);
     if (!response?.ok) {
-      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + 60_000);
+      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      if (response?.status === 404) modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
       await response?.body?.cancel().catch(() => {});
       continue;
     }
     const data = await response.json().catch(() => null) as {
       candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
     } | null;
-    const answer = data?.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text ?? '').join('');
-    if (!answer) continue;
+    const candidateResult = data?.candidates?.[0];
+    const answer = candidateResult?.content?.parts?.filter(p => !p.thought).map(p => p.text ?? '').join('');
+    if (!answer || (candidateResult?.finishReason && candidateResult.finishReason !== 'STOP')) {
+      console.warn(`[gemini] model=${candidate} map_invalid_output=finish_${candidateResult?.finishReason ?? 'missing'}`);
+      continue;
+    }
     try {
       const parsed = columnMapResponseSchema.parse(JSON.parse(answer));
       const mapping: ColumnMapping = {};
@@ -613,6 +718,7 @@ export async function mapExcelColumnsWithGemini(
         return { mapping, notes: parsed.notes, usedAi: true };
       }
     } catch {
+      console.warn(`[gemini] model=${candidate} map_invalid_output=schema_or_json`);
       continue;
     }
   }

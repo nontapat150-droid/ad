@@ -555,12 +555,28 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
   router.post('/admin/settings/gemini-health', ...adminGuard, asyncRoute(async (req, res) => {
     const config = await currentGemini();
     if (!config) throw new PilotError('ยังไม่ได้เปิด Gemini ตรวจรูป', 503);
-    const { compare } = z.object({ compare: z.boolean().optional() }).parse(req.body ?? {});
+    const { compare, testPool } = z.object({
+      compare: z.boolean().optional(),
+      testPool: z.boolean().optional(),
+    }).parse(req.body ?? {});
     const testImage = encodeJpeg({ width: 128, height: 128, data: Buffer.alloc(128 * 128 * 4, 255) }, 85).data;
-    const models = compare ? [...new Set([config.model, GEMINI_FALLBACK_TEST_MODEL])] : [config.model];
+    const models = testPool
+      ? [...new Set(config.models?.length ? config.models : [config.model])]
+      : compare
+        ? [...new Set([config.model, GEMINI_FALLBACK_TEST_MODEL])]
+        : [config.model];
+    const timeoutMs = testPool ? 25_000 : 30_000;
     const results = await Promise.all(models.map(async (model) => {
       try {
-        const items = await analyzeGeminiImages(config.apiKey, model, [{ slot: 1, mime: 'image/jpeg', bytes: testImage }], fetch, 30_000);
+        const items = await analyzeGeminiImages(
+          config.apiKey,
+          model,
+          [{ slot: 1, mime: 'image/jpeg', bytes: testImage }],
+          fetch,
+          timeoutMs,
+          undefined,
+          { strictSingleModel: true },
+        );
         return { model, checked: items.length };
       } catch (error) {
         return {
@@ -568,7 +584,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
           error: error instanceof GeminiError
             ? error.message
             : error instanceof Error && error.name === 'TimeoutError'
-              ? 'หมดเวลารอคำตอบจาก Gemini (30 วินาที)'
+              ? `หมดเวลารอคำตอบจาก Gemini (${timeoutMs / 1000} วินาที)`
               : 'เชื่อมต่อ Gemini เพื่อทดสอบไม่สำเร็จ',
         };
       }
