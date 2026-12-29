@@ -7,18 +7,18 @@ import { LineGroupSettingsPanel } from './LineGroupSettingsPanel';
 import { Messages } from './Messages';
 
 const endpoint = '/fibre/admin/settings';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const MAX_ROTATION_MODELS = 10;
 const MODEL_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const GEMINI_PRESETS = [
-  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (แนะนำ)' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (แนะนำ)' },
+  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
+  { id: 'gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite' },
+  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen' },
+  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash' },
   { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite' },
   { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
   { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' },
-  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
-  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite' },
-  { id: 'gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite' },
-  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen' },
 ];
 const DEFAULT_MODEL_IDS = GEMINI_PRESETS.map((item) => item.id);
 const PRESET_LABEL_MAP = new Map(GEMINI_PRESETS.map((item) => [item.id, item.label]));
@@ -200,7 +200,11 @@ export function SystemSettingsPanel() {
     setTestResults([]);
     geminiMessage.clear();
     try {
-      const { data } = await api.post(`${endpoint}/gemini-health`, { compare, testPool });
+      const { data } = await api.post(`${endpoint}/gemini-health`, {
+        compare,
+        testPool,
+        ...(testPool ? { models: selectedPool } : {}),
+      });
       const results = Array.isArray(data?.results) ? data.results : [];
       setTestResults(results);
       if (!results.length) {

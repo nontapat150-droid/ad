@@ -4,17 +4,17 @@ import { HEADERS, columnName } from './domain';
 import { L3_NAME, readL3Barcode } from './l3-barcode';
 import type { ColumnMapping, SheetColumnSample } from './xlsx';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const GEMINI_FALLBACK_TEST_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_FALLBACK_TEST_MODEL = 'gemini-3.1-flash-lite';
 export const GEMINI_ROTATION_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
   'gemini-2.5-pro',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-4-hydrogen',
 ] as const;
 export const GEMINI_MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/iu;
 export const MAX_GEMINI_MODELS = 10;
@@ -39,6 +39,9 @@ export function normalizeGeminiModels(models?: string[]): string[] {
 }
 
 const EMERGENCY_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
@@ -187,7 +190,7 @@ export async function verifyGeminiKey(apiKey: string, model: string, request: ty
     const safeReason = sanitizeReason(payload?.error?.message, apiKey);
     const status = response.status;
     if (status === 404) {
-      throw new GeminiError(`ไม่พบรุ่น Gemini "${model}" ในบัญชีนี้ (ลองเปลี่ยนเป็น gemini-2.5-flash หรือ gemini-2.0-flash)`);
+      throw new GeminiError(`ไม่พบรุ่น Gemini "${model}" ในบัญชีนี้ (ลองเปลี่ยนเป็น gemini-3.5-flash-lite หรือ gemini-3.1-flash-lite)`);
     }
     if (status === 400 || status === 401 || status === 403) {
       throw new GeminiError(`API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง Gemini API (HTTP ${status}${safeReason ? ': ' + safeReason : ''})`);

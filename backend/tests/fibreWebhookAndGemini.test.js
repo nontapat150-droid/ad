@@ -119,18 +119,18 @@ test('LINE webhook group @mention from non-admin user still discovers group with
   assert.equal(activeId, undefined);
 });
 
-test('DEFAULT_GEMINI_MODEL is gemini-2.5-flash and verifyGeminiKey reports 404 vs 403 cleanly without leaking API key', async () => {
-  assert.equal(geminiMod.DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash');
-  assert.equal(geminiMod.GEMINI_FALLBACK_TEST_MODEL, 'gemini-2.5-flash-lite');
+test('DEFAULT_GEMINI_MODEL is gemini-3.5-flash-lite and verifyGeminiKey reports 404 vs 403 cleanly without leaking API key', async () => {
+  assert.equal(geminiMod.DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(geminiMod.GEMINI_FALLBACK_TEST_MODEL, 'gemini-3.1-flash-lite');
   assert.deepEqual([...geminiMod.GEMINI_ROTATION_MODELS], [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-4-hydrogen',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
     'gemini-2.0-flash',
     'gemini-2.5-pro',
-    'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-4-hydrogen',
   ]);
 
   const fakeKey = 'AIzaSyTESTSECRETKEY1234567890';
@@ -462,7 +462,7 @@ test('analyzeGeminiImages rotates on 404 (with cooldown) and emergency-falls bac
   assert.equal(out.length, 1);
   assert.equal(out[0].orderNo, 'P2612231029175484');
   assert.ok(calls[0].includes('gemini-broken-404'));
-  assert.ok(calls[1].includes('gemini-2.5-flash'));
+  assert.ok(calls[1].includes('gemini-3.5-flash-lite'));
 
   // Cooldown: subsequent pickRotationOrder pushes unavailable 404 model to the end
   const nextOrder = geminiMod.pickRotationOrder('gemini-broken-404', ['gemini-broken-404', 'gemini-2.5-flash']);

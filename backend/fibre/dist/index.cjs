@@ -39789,17 +39789,17 @@ function readL3Barcode(bytes) {
 }
 
 // fibre/src/gemini.ts
-var DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-var GEMINI_FALLBACK_TEST_MODEL = "gemini-2.5-flash-lite";
+var DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+var GEMINI_FALLBACK_TEST_MODEL = "gemini-3.1-flash-lite";
 var GEMINI_ROTATION_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-4-hydrogen",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash",
-  "gemini-2.5-pro",
-  "gemini-3.8-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-4-hydrogen"
+  "gemini-2.5-pro"
 ];
 var GEMINI_MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/iu;
 var MAX_GEMINI_MODELS = 10;
@@ -39821,6 +39821,9 @@ function normalizeGeminiModels(models) {
   return out;
 }
 var EMERGENCY_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash"
@@ -39949,7 +39952,7 @@ async function verifyGeminiKey(apiKey, model, request = fetch) {
     const safeReason = sanitizeReason(payload?.error?.message, apiKey);
     const status = response.status;
     if (status === 404) {
-      throw new GeminiError(`\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E38\u0E48\u0E19 Gemini "${model}" \u0E43\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49 (\u0E25\u0E2D\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19 gemini-2.5-flash \u0E2B\u0E23\u0E37\u0E2D gemini-2.0-flash)`);
+      throw new GeminiError(`\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E38\u0E48\u0E19 Gemini "${model}" \u0E43\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49 (\u0E25\u0E2D\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19 gemini-3.5-flash-lite \u0E2B\u0E23\u0E37\u0E2D gemini-3.1-flash-lite)`);
     }
     if (status === 400 || status === 401 || status === 403) {
       throw new GeminiError(`API Key \u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07 Gemini API (HTTP ${status}${safeReason ? ": " + safeReason : ""})`);
@@ -43775,12 +43778,14 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
   router.post("/admin/settings/gemini-health", ...adminGuard, asyncRoute(async (req, res) => {
     const config2 = await currentGemini();
     if (!config2) throw new PilotError("\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E40\u0E1B\u0E34\u0E14 Gemini \u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B", 503);
-    const { compare, testPool } = external_exports.object({
+    const { compare, testPool, models: requestedModels } = external_exports.object({
       compare: external_exports.boolean().optional(),
-      testPool: external_exports.boolean().optional()
+      testPool: external_exports.boolean().optional(),
+      models: external_exports.array(external_exports.string().trim().regex(GEMINI_MODEL_NAME).max(80)).max(10).optional()
     }).parse(req.body ?? {});
     const testImage = (0, import_jpeg_js2.encode)({ width: 128, height: 128, data: Buffer.alloc(128 * 128 * 4, 255) }, 85).data;
-    const models = testPool ? [...new Set(config2.models?.length ? config2.models : [config2.model])] : compare ? [.../* @__PURE__ */ new Set([config2.model, GEMINI_FALLBACK_TEST_MODEL])] : [config2.model];
+    const poolModels = requestedModels?.length ? normalizeGeminiModels(requestedModels) : config2.models?.length ? config2.models : [config2.model];
+    const models = testPool ? [...new Set(poolModels)] : compare ? [.../* @__PURE__ */ new Set([config2.model, GEMINI_FALLBACK_TEST_MODEL])] : [config2.model];
     const timeoutMs = testPool ? 25e3 : 3e4;
     const results = await Promise.all(models.map(async (model) => {
       try {

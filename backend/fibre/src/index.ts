@@ -555,13 +555,19 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
   router.post('/admin/settings/gemini-health', ...adminGuard, asyncRoute(async (req, res) => {
     const config = await currentGemini();
     if (!config) throw new PilotError('ยังไม่ได้เปิด Gemini ตรวจรูป', 503);
-    const { compare, testPool } = z.object({
+    const { compare, testPool, models: requestedModels } = z.object({
       compare: z.boolean().optional(),
       testPool: z.boolean().optional(),
+      models: z.array(z.string().trim().regex(GEMINI_MODEL_NAME).max(80)).max(10).optional(),
     }).parse(req.body ?? {});
     const testImage = encodeJpeg({ width: 128, height: 128, data: Buffer.alloc(128 * 128 * 4, 255) }, 85).data;
+    const poolModels = requestedModels?.length
+      ? normalizeGeminiModels(requestedModels)
+      : config.models?.length
+        ? config.models
+        : [config.model];
     const models = testPool
-      ? [...new Set(config.models?.length ? config.models : [config.model])]
+      ? [...new Set(poolModels)]
       : compare
         ? [...new Set([config.model, GEMINI_FALLBACK_TEST_MODEL])]
         : [config.model];
