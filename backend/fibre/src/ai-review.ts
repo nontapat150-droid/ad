@@ -96,7 +96,8 @@ function cleanCode(value?: string | null) {
   return code.length >= 4 ? code : null;
 }
 
-function noteDistance(text: string) {
+function noteDistance(text?: string | null) {
+  if (!text) return null;
   const thaiDigits = text.replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
   const match = thaiDigits.match(/^\s*(\d+(?:[.,]\d+)?)\s*(?:เมตร|ม\.?|m)?\s*$/iu);
   return match ? Number(match[1].replace(',', '.')) : null;
@@ -131,19 +132,34 @@ function editDistance(a: string, b: string, maxDist = 2) {
   return prev[lb];
 }
 
+const HIGH_CONFIDENCE_THRESHOLD = 0.85;
+const DEGRADED_QUALITY_PENALTY = 0.2;
+
 type ResolveResult = { value?: string; conflict: boolean };
-type WeightedValue = { value: string; weight: number };
+type WeightedValue = { value: string; weight: number; authoritative?: boolean };
+
+function isAuthoritativePhoto(photo: ClassifiedPhoto): boolean {
+  const finding = photo.finding;
+  if (!finding || photo.categories.includes('unknown')) return false;
+  const quality = finding.quality;
+  if (quality && quality !== 'clear') return false;
+  const conf = typeof finding.confidence === 'number' ? finding.confidence : 0.8;
+  return quality === 'clear' ? conf >= 0.8 : conf >= HIGH_CONFIDENCE_THRESHOLD;
+}
 
 function photoWeight(photo: ClassifiedPhoto): number {
+  const quality = photo.finding?.quality;
   const base = typeof photo.finding?.confidence === 'number' ? photo.finding.confidence : 0.8;
-  const qualityBonus = photo.finding?.quality === 'clear' ? 0.25 : 0;
+  const qualityBonus = quality === 'clear' ? 0.25 : 0;
+  const degradedPenalty = quality && quality !== 'clear' ? DEGRADED_QUALITY_PENALTY : 0;
   const unknownPenalty = photo.categories.includes('unknown') ? 0.35 : 0;
-  return Math.max(0.1, base + qualityBonus - unknownPenalty);
+  return Math.max(0.1, base + qualityBonus - degradedPenalty - unknownPenalty);
 }
 
 /**
  * Resolves multiple OCR readings by grouping on a canonical key and selecting the most
- * authoritative value via corroborating evidence, photo count, and quality/confidence weight.
+ * authoritative value via corroborating evidence, clear/high-confidence consensus,
+ * photo count, and quality/confidence weight.
  */
 function resolveValues(
   entries: WeightedValue[],
@@ -151,8 +167,15 @@ function resolveValues(
   corroboratorKeys?: Set<string>,
   pickBest: (a: string, b: string) => string = (a, b) => (b.length > a.length ? b : a),
 ): ResolveResult {
-  const groups = new Map<string, { best: string; count: number; totalWeight: number; maxWeight: number }>();
-  for (const { value: raw, weight } of entries) {
+  const groups = new Map<string, {
+    best: string;
+    count: number;
+    totalWeight: number;
+    maxWeight: number;
+    authCount: number;
+    authWeight: number;
+  }>();
+  for (const { value: raw, weight, authoritative = false } of entries) {
     const key = keyOf(raw);
     if (!key) continue;
     const entry = groups.get(key);
@@ -160,17 +183,45 @@ function resolveValues(
       entry.count += 1;
       entry.totalWeight += weight;
       if (weight > entry.maxWeight) entry.maxWeight = weight;
+      if (authoritative) {
+        entry.authCount += 1;
+        entry.authWeight += weight;
+      }
       entry.best = pickBest(entry.best, raw);
     } else {
-      groups.set(key, { best: raw, count: 1, totalWeight: weight, maxWeight: weight });
+      groups.set(key, {
+        best: raw,
+        count: 1,
+        totalWeight: weight,
+        maxWeight: weight,
+        authCount: authoritative ? 1 : 0,
+        authWeight: authoritative ? weight : 0,
+      });
     }
   }
   if (!groups.size) return { conflict: false };
   if (groups.size === 1) return { value: [...groups.values()][0].best, conflict: false };
 
-  const rankGroups = (items: { best: string; count: number; totalWeight: number; maxWeight: number }[]) =>
+  type GroupStat = {
+    best: string;
+    count: number;
+    totalWeight: number;
+    maxWeight: number;
+    authCount: number;
+    authWeight: number;
+  };
+
+  const rankGroups = (items: GroupStat[]) =>
     [...items].sort((a, b) =>
       (b.count - a.count)
+      || (b.totalWeight - a.totalWeight)
+      || (b.maxWeight - a.maxWeight)
+      || (b.best.length - a.best.length));
+
+  const rankAuthoritative = (items: GroupStat[]) =>
+    [...items].sort((a, b) =>
+      (b.authCount - a.authCount)
+      || (b.authWeight - a.authWeight)
       || (b.totalWeight - a.totalWeight)
       || (b.maxWeight - a.maxWeight)
       || (b.best.length - a.best.length));
@@ -182,6 +233,17 @@ function resolveValues(
     }
   }
 
+  // Prefer clear/high-confidence photos over blurry/low-confidence outliers.
+  const authGroups = [...groups.values()].filter(group => group.authCount > 0);
+  if (authGroups.length === 1) {
+    return { value: authGroups[0].best, conflict: false };
+  }
+  if (authGroups.length > 1) {
+    const ranked = rankAuthoritative(authGroups);
+    const conflict = ranked[0].authCount === ranked[1].authCount;
+    return { value: ranked[0].best, conflict };
+  }
+
   return { value: rankGroups([...groups.values()])[0].best, conflict: false };
 }
 
@@ -190,7 +252,9 @@ function resolveSubsetField(
   keyOf: (value: string) => string,
   extraResolver?: (representatives: string[]) => string | undefined,
 ): ResolveResult {
-  const rawValues = distinct(items.map(item => item.value));
+  const authItems = items.filter(item => item.authoritative);
+  const activeItems = authItems.length ? authItems : items;
+  const rawValues = distinct(activeItems.map(item => item.value));
   if (!rawValues.length) return { conflict: false };
   if (rawValues.length === 1) return { value: rawValues[0], conflict: false };
 
@@ -212,7 +276,7 @@ function resolveSubsetField(
 
   const repStats = new Map<string, { count: number; totalWeight: number }>();
   const repKeys = representatives.map(rep => ({ rep, key: keyOf(rep) }));
-  for (const item of items) {
+  for (const item of activeItems) {
     const itemKey = keyOf(item.value);
     const exact = repKeys.find(r => r.key === itemKey);
     const matching = exact ? [exact] : repKeys.filter(r => r.key.includes(itemKey));
@@ -227,14 +291,54 @@ function resolveSubsetField(
     (b[1].count - a[1].count)
     || (b[1].totalWeight - a[1].totalWeight)
     || (b[0].length - a[0].length));
-  return { value: ranked.length ? ranked[0][0] : representatives[0], conflict: false };
+  if (!ranked.length) return { value: representatives[0], conflict: false };
+  const conflict = authItems.length > 0 && ranked.length > 1 && ranked[0][1].count === ranked[1][1].count;
+  return { value: ranked[0][0], conflict };
+}
+
+type NumericEntry = { photo: ClassifiedPhoto; value: number; weight: number };
+
+function resolveNumericConsensus(
+  entries: NumericEntry[],
+  options: { tolerance?: number; tieBreak?: (a: number, b: number) => number } = {},
+): { value: number; conflict: boolean } {
+  const { tolerance = 0, tieBreak = (a, b) => b - a } = options;
+  const authEntries = entries.filter(entry => isAuthoritativePhoto(entry.photo));
+  const pool = authEntries.length ? authEntries : entries;
+  const distinctValues = distinct(pool.map(entry => entry.value));
+  if (distinctValues.length === 1) return { value: distinctValues[0], conflict: false };
+
+  const stats = new Map<number, { value: number; count: number; totalWeight: number; maxWeight: number }>();
+  for (const entry of pool) {
+    const item = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
+    item.count += 1;
+    item.totalWeight += entry.weight;
+    if (entry.weight > item.maxWeight) item.maxWeight = entry.weight;
+    stats.set(entry.value, item);
+  }
+  const byCount = [...stats.values()].sort((a, b) => b.count - a.count);
+  if (byCount.length > 1 && byCount[0].count > byCount[1].count) {
+    return { value: byCount[0].value, conflict: false };
+  }
+  if (tolerance > 0 && Math.max(...distinctValues) - Math.min(...distinctValues) <= tolerance) {
+    const sortedNums = pool.map(entry => entry.value).sort((a, b) => a - b);
+    return { value: sortedNums[Math.floor(sortedNums.length / 2)], conflict: false };
+  }
+  const byWeight = [...stats.values()].sort((a, b) =>
+    (b.totalWeight - a.totalWeight)
+    || (b.maxWeight - a.maxWeight)
+    || tieBreak(a.value, b.value));
+  return {
+    value: byWeight[0].value,
+    conflict: authEntries.length > 0 && byCount.length > 1 && byCount[0].count === byCount[1].count,
+  };
 }
 
 function readPackageField(source: ClassifiedPhoto[]): ResolveResult {
   const items = source.flatMap(photo => {
     const cleaned = photo.finding?.mainPackage ? normalizeWhitespace(photo.finding.mainPackage) : '';
     return cleaned && /^[^\x00-\x1f]{1,320}$/u.test(cleaned)
-      ? [{ value: cleaned, weight: photoWeight(photo) }]
+      ? [{ value: cleaned, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
       : [];
   });
   return resolveSubsetField(items, packageComparable, representatives => {
@@ -247,7 +351,7 @@ function readCustomerNameField(source: ClassifiedPhoto[]): ResolveResult {
   const items = source.flatMap(photo => {
     const cleaned = photo.finding?.customerName ? normalizeWhitespace(photo.finding.customerName) : '';
     return cleaned && /^[^\x00-\x1f]{1,150}$/u.test(cleaned)
-      ? [{ value: cleaned, weight: photoWeight(photo) }]
+      ? [{ value: cleaned, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
       : [];
   });
   const stripHonorific = (s: string) =>
@@ -350,7 +454,7 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
     );
     const orderValues = detailPictures.flatMap(photo => {
       const value = photo.finding?.orderNo?.trim();
-      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo) }] : [];
+      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const orderRes = resolveValues(
       orderValues,
@@ -359,74 +463,91 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
       (a, b) => (a.length >= b.length ? a : b),
     );
     if (orderRes.value) photoData.fields.orderNo = orderRes.value;
+    if (orderRes.conflict) photoData.conflicts.push('พบเลข Order No ขัดกันในรูปที่ชัดเจน');
 
     const ttValues = detailPictures.flatMap(photo => {
       const value = photo.finding?.ttNo?.trim();
-      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo) }] : [];
+      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const ttRes = resolveValues(ttValues, v => cleanCode(v) ?? v.toUpperCase());
     if (ttRes.value) photoData.fields.ttNo = ttRes.value;
+    if (ttRes.conflict) photoData.conflicts.push('พบเลข TT No ขัดกันในรูปที่ชัดเจน');
 
     const orderTypeValues = detailPictures.flatMap(photo => {
       const canonical = canonicalOrderType(photo.finding?.orderType);
-      return canonical ? [{ value: canonical, weight: photoWeight(photo) }] : [];
+      return canonical ? [{ value: canonical, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const orderTypeRes = resolveValues(orderTypeValues, v => v);
     if (orderTypeRes.value) photoData.fields.orderType = orderTypeRes.value;
+    if (orderTypeRes.conflict) photoData.conflicts.push('พบประเภทงาน (Order Type) ขัดกันในรูปที่ชัดเจน');
 
     const detailNons = detailPictures.flatMap(photo => {
       const code = cleanCode(photo.finding?.accessNumber?.trim() || photo.finding?.jobNon);
       return code && identifier.test(code)
-        ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }]
+        ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0), authoritative: isAuthoritativePhoto(photo) }]
         : [];
     });
     const cableFibreEntries = photosFor('cable').flatMap(photo => {
       const code = cleanCode(photo.finding?.fibreNumber);
-      return code ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }] : [];
+      return code ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const cableFibreRaw = distinct(cableFibreEntries.map(entry => entry.value));
     const corroboratingNons = new Set([...nonCodes, ...cableFibreRaw]);
     let resolvedNon: string | undefined;
+    let nonConflict = false;
     if (detailNons.length) {
-      resolvedNon = resolveValues(detailNons, v => v, corroboratingNons).value;
+      const nonRes = resolveValues(detailNons, v => v, corroboratingNons);
+      resolvedNon = nonRes.value;
+      nonConflict = nonRes.conflict;
     } else {
       const validDeviceNons = allDeviceNonEntries
         .filter(({ code }) => identifier.test(code))
-        .map(({ photo, code }) => ({ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }));
+        .map(({ photo, code }) => ({
+          value: code,
+          weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0),
+          authoritative: isAuthoritativePhoto(photo),
+        }));
       if (validDeviceNons.length) {
-        resolvedNon = resolveValues(validDeviceNons, v => v, new Set(cableFibreRaw)).value;
+        const nonRes = resolveValues(validDeviceNons, v => v, new Set(cableFibreRaw));
+        resolvedNon = nonRes.value;
+        nonConflict = nonRes.conflict;
       }
     }
     if (resolvedNon) {
       photoData.fields.accessNumber = resolvedNon;
       photoData.fields.non = resolvedNon;
     }
+    if (nonConflict) photoData.conflicts.push('พบเลข NON ขัดกันในรูปที่ชัดเจน');
 
     const cust = readCustomerNameField(detailPictures);
     if (cust.value) photoData.fields.customerName = cust.value;
+    if (cust.conflict) photoData.conflicts.push('พบชื่อลูกค้าขัดกันในรูปที่ชัดเจน');
     const pkg = readPackageField(detailPictures);
     if (pkg.value) photoData.fields.package = pkg.value;
+    if (pkg.conflict) photoData.conflicts.push('พบชื่อแพ็กเกจขัดกันในรูปที่ชัดเจน');
 
     const checkinDatesRaw = photosFor('checkin').flatMap(photo =>
       photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim())
-        ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo) }]
+        ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
         : []);
     const detailDatesRaw = detailPictures.flatMap(photo =>
       photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim())
-        ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo) }]
+        ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
         : []);
     const checkinDateRes = resolveValues(checkinDatesRaw, v => v);
     const detailDateRes = resolveValues(detailDatesRaw, v => v);
     if (checkinDateRes.value) {
       photoData.fields.installDate = checkinDateRes.value;
+      if (checkinDateRes.conflict) photoData.conflicts.push('พบวันที่ติดตั้งขัดกันในรูปที่ชัดเจน');
     } else if (detailDateRes.value) {
       photoData.fields.installDate = detailDateRes.value;
+      if (detailDateRes.conflict) photoData.conflicts.push('พบวันที่ติดตั้งขัดกันในรูปที่ชัดเจน');
     }
 
     const l3Values = photosFor('l3').flatMap(photo => {
       const value = photo.finding?.l3Name?.trim().toUpperCase();
       return value && /^L3[- ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u.test(value)
-        ? [{ value, weight: photoWeight(photo) }]
+        ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
         : [];
     });
     const l3Res = resolveValues(
@@ -440,10 +561,11 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
       },
     );
     if (l3Res.value) photoData.fields.l3 = l3Res.value;
+    if (l3Res.conflict) photoData.conflicts.push('พบชื่อ L3 ขัดกันในรูปที่ชัดเจน');
 
     const cableOrderEntries = photosFor('cable').flatMap(photo => {
       const code = cleanCode(photo.finding?.orderNo);
-      return code ? [{ value: code, weight: photoWeight(photo) }] : [];
+      return code ? [{ value: code, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const expectedOrder = cleanCode(photoData.fields.orderNo);
     const orderCorroborators = expectedOrder
@@ -501,7 +623,11 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
         .filter(({ code }) => code.length >= 4)
         .map(({ photo, code }) => {
           const snapped = note && note.length >= 8 && editDistance(code, note, 2) <= 2 ? note : code;
-          return { value: snapped, weight: photoWeight(photo) + (isAisFibreNon(snapped) ? 0.5 : 0) };
+          return {
+            value: snapped,
+            weight: photoWeight(photo) + (isAisFibreNon(snapped) ? 0.5 : 0),
+            authoritative: isAuthoritativePhoto(photo),
+          };
         });
       const deviceRes = resolveValues(weightedDeviceNons, v => v, note ? new Set([note]) : undefined);
       if (deviceRes.value && note && deviceRes.value !== note) add(category, 'different', 'พบ NON ' + deviceRes.value + ' ต่างจากเลข NON ของงาน', copies);
@@ -557,36 +683,20 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
     } else if (values.length > 1) {
       const normalEntries = rawEntries.filter(entry => entry.value >= -35 && entry.value <= -5);
       const pool = normalEntries.length ? normalEntries : rawEntries;
-      const poolValues = distinct(pool.map(entry => entry.value));
-      let chosen: number;
-      if (poolValues.length === 1) {
-        chosen = poolValues[0];
-      } else {
-        const stats = new Map<number, { value: number; count: number; totalWeight: number; maxWeight: number }>();
-        for (const entry of pool) {
-          const weight = photoWeight(entry.photo);
-          const item = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
-          item.count += 1;
-          item.totalWeight += weight;
-          if (weight > item.maxWeight) item.maxWeight = weight;
-          stats.set(entry.value, item);
-        }
-        const byCount = [...stats.values()].sort((a, b) => b.count - a.count);
-        if (byCount[0].count > byCount[1].count) {
-          chosen = byCount[0].value;
-        } else if (Math.max(...poolValues) - Math.min(...poolValues) <= 0.501) {
-          const sortedNums = pool.map(entry => entry.value).sort((a, b) => a - b);
-          chosen = sortedNums[Math.floor(sortedNums.length / 2)];
-        } else {
-          const byWeight = [...stats.values()].sort((a, b) =>
-            (b.totalWeight - a.totalWeight)
-            || (b.maxWeight - a.maxWeight)
-            || (Math.abs(a.value - (-20)) - Math.abs(b.value - (-20))));
-          chosen = byWeight[0].value;
-        }
+      const numericRes = resolveNumericConsensus(
+        pool.map(entry => ({ ...entry, weight: photoWeight(entry.photo) })),
+        {
+          tolerance: 0.501,
+          tieBreak: (a, b) => Math.abs(a - (-20)) - Math.abs(b - (-20)),
+        },
+      );
+      suggestions[column] = numericRes.value;
+      if (numericRes.conflict) {
+        const msg = `ค่า ${category.toUpperCase()} ขัดกันในรูปที่ชัดเจน`;
+        reviewFlags.push(msg);
+        if (photoData) photoData.conflicts.push(msg);
       }
-      suggestions[column] = chosen;
-      add(category, 'read', 'อ่านค่าได้ ' + chosen + ' dBm', rawEntries.map(entry => entry.photo));
+      add(category, 'read', 'อ่านค่าได้ ' + numericRes.value + ' dBm', rawEntries.map(entry => entry.photo));
     } else {
       const noMeter = photoData && activeCopies.every(photo =>
         photo.finding?.[field] == null && !photo.categories.includes('unknown'));
@@ -597,7 +707,18 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
 
   const cable = photosFor('cable');
   if (cable.length) {
-    const approved = summarizeCable(job.fields.cable, cable, (status, summary, used = cable) => add('cable', status, summary, used));
+    const cableConflictRef = { conflict: false };
+    const approved = summarizeCable(
+      job.fields.cable,
+      cable,
+      (status, summary, used = cable) => add('cable', status, summary, used),
+      cableConflictRef,
+    );
+    if (cableConflictRef.conflict) {
+      const msg = 'พบระยะสายอนุมัติขัดกันในรูปที่ชัดเจน';
+      reviewFlags.push(msg);
+      if (photoData) photoData.conflicts.push(msg);
+    }
     if (photoData && approved !== undefined) suggestions.T = approved;
   }
 
@@ -613,20 +734,14 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
   if (entryFeeEntries.length) {
     const positives = entryFeeEntries.filter(entry => entry.value > 0);
     const pool = positives.length ? positives : entryFeeEntries;
-    const stats = new Map<number, { value: number; count: number; totalWeight: number; maxWeight: number }>();
-    for (const entry of pool) {
-      const group = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
-      group.count += 1;
-      group.totalWeight += entry.weight;
-      if (entry.weight > group.maxWeight) group.maxWeight = entry.weight;
-      stats.set(entry.value, group);
-    }
-    const chosenFee = [...stats.values()].sort((a, b) =>
-      (b.count - a.count)
-      || (b.totalWeight - a.totalWeight)
-      || (b.maxWeight - a.maxWeight)
-      || (b.value - a.value))[0].value;
+    const feeRes = resolveNumericConsensus(pool);
+    const chosenFee = feeRes.value;
     suggestions.Q = chosenFee;
+    if (feeRes.conflict) {
+      const msg = 'พบค่าแรกเข้าขัดกันในรูปที่ชัดเจน';
+      reviewFlags.push(msg);
+      if (photoData) photoData.conflicts.push(msg);
+    }
     const used = pool.filter(entry => entry.value === chosenFee).map(entry => entry.photo);
     add('entry_fee', 'read', chosenFee === 0 ? 'ไม่มีค่าแรกเข้า (0 บาท)' : `ค่าแรกเข้า ${chosenFee} บาท`, used);
   } else if (photosFor('entry_fee').length) {
@@ -803,6 +918,7 @@ function summarizeCable(
   recordedDistance: string,
   photos: ClassifiedPhoto[],
   add: (status: GeminiCheck['status'], summary: string, used?: ClassifiedPhoto[]) => void,
+  conflictOut?: { conflict: boolean },
 ) {
   const approvals = distinct(photos.flatMap(photo => typeof photo.finding?.approved === 'boolean' ? [photo.finding.approved] : []));
   const measured = photos.flatMap(photo => {
@@ -811,23 +927,12 @@ function summarizeCable(
       ? [{ photo, value, weight: photoWeight(photo) }]
       : [];
   });
-  const pickBestDistance = (items: { photo: ClassifiedPhoto; value: number; weight: number }[]) => {
+  const pickBestDistance = (items: NumericEntry[]) => {
     const positives = items.filter(item => item.value > 0);
     const pool = positives.length ? positives : items;
-    const stats = new Map<number, { value: number; count: number; totalWeight: number; maxWeight: number }>();
-    for (const item of pool) {
-      const group = stats.get(item.value) ?? { value: item.value, count: 0, totalWeight: 0, maxWeight: 0 };
-      group.count += 1;
-      group.totalWeight += item.weight;
-      if (item.weight > group.maxWeight) group.maxWeight = item.weight;
-      stats.set(item.value, group);
-    }
-    const ranked = [...stats.values()].sort((a, b) =>
-      (b.count - a.count)
-      || (b.totalWeight - a.totalWeight)
-      || (b.maxWeight - a.maxWeight)
-      || (b.value - a.value));
-    return ranked[0].value;
+    const resolved = resolveNumericConsensus(pool);
+    if (resolved.conflict && conflictOut) conflictOut.conflict = true;
+    return resolved.value;
   };
   const paired = measured.filter(item => item.photo.finding?.approved === true);
   const actual = noteDistance(recordedDistance);

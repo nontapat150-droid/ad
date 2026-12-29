@@ -193,6 +193,134 @@ export function pickRotationOrder(primaryModel: string, customModels?: string[])
   return ready.length ? [...ready, ...cooling] : all;
 }
 
+const THAI_DIGIT_MAP: Record<string, string> = {
+  '๐': '0', '๑': '1', '๒': '2', '๓': '3', '๔': '4',
+  '๕': '5', '๖': '6', '๗': '7', '๘': '8', '๙': '9',
+};
+
+function thaiDigitsToAscii(value: string): string {
+  return value.replace(/[๐-๙]/gu, ch => THAI_DIGIT_MAP[ch] ?? ch);
+}
+
+function cleanCodeString(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = thaiDigitsToAscii(value).normalize('NFKC').trim().replace(/[\s-]+/gu, '');
+  return cleaned || null;
+}
+
+function isThaiMobilePhone(code: string): boolean {
+  return /^0[689]\d{8}$/u.test(code);
+}
+
+function cleanNonField(value: string | null | undefined): string | null {
+  const cleaned = cleanCodeString(value);
+  if (!cleaned) return null;
+  if (isThaiMobilePhone(cleaned)) return null;
+  return cleaned;
+}
+
+function normalizeOpticalDbm(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const raw = typeof value === 'string' ? Number(thaiDigitsToAscii(value).trim()) : Number(value);
+  if (!Number.isFinite(raw) || raw === 0) return null;
+  const negative = raw > 0 ? -raw : raw;
+  // Valid optical power range for AIS Fibre PON meters: -60 dBm .. -1 dBm
+  if (negative > -1 || negative < -60) return null;
+  return Math.round(negative * 100) / 100;
+}
+
+function normalizeNonNegativeNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const raw = typeof value === 'string' ? Number(thaiDigitsToAscii(value).replace(/,/gu, '').trim()) : Number(value);
+  if (!Number.isFinite(raw) || raw < 0) return null;
+  return raw;
+}
+
+function normalizeInstallDate(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const text = thaiDigitsToAscii(value).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(text);
+  if (!match) return null;
+  let year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  // Convert Buddhist Era year (e.g. 2568/2569) to Gregorian (2025/2026)
+  if (year >= 2400 && year <= 2700) year -= 543;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+const SERIAL_DEVICE_PRIORITY: Record<string, number> = {
+  returned: 100,
+  onu: 60,
+  playbox: 50,
+  mesh: 45,
+  wifi_router: 40,
+  ip_camera: 35,
+  ata_t3: 30,
+  sim: 25,
+};
+
+function deduplicateSerials(serials: GeminiFinding['serials']): GeminiFinding['serials'] {
+  const bestByKey = new Map<string, { device: GeminiFinding['serials'][number]['device']; value: string; priority: number }>();
+  const order: string[] = [];
+  for (const item of serials ?? []) {
+    const value = thaiDigitsToAscii(String(item.value ?? '')).normalize('NFKC').trim();
+    if (!value) continue;
+    const key = value.toUpperCase();
+    const priority = SERIAL_DEVICE_PRIORITY[item.device] ?? 0;
+    const prev = bestByKey.get(key);
+    if (!prev) {
+      bestByKey.set(key, { device: item.device, value, priority });
+      order.push(key);
+    } else if (priority > prev.priority) {
+      // 'returned' always wins over installed device types
+      bestByKey.set(key, { device: item.device, value: prev.value, priority });
+    }
+  }
+  return order.map(key => {
+    const entry = bestByKey.get(key)!;
+    return { device: entry.device, value: entry.value };
+  });
+}
+
+export function normalizeGeminiFinding(finding: GeminiFinding): GeminiFinding {
+  let categories = [...new Set(finding.categories)];
+  let l2Dbm = normalizeOpticalDbm(finding.l2Dbm);
+  const l3Dbm = normalizeOpticalDbm(finding.l3Dbm);
+
+  // Strict indoor optical meter rule: never trust indoor readings as L2
+  if (finding.l2Location === 'indoor') {
+    l2Dbm = null;
+    categories = categories.filter(cat => cat !== 'l2');
+    if (!categories.length) categories = ['other'];
+  }
+
+  const accessNumber = cleanNonField(finding.accessNumber);
+  const jobNon = cleanNonField(finding.jobNon);
+  const nonCode = cleanNonField(finding.nonCode);
+
+  return {
+    ...finding,
+    categories,
+    nonCode,
+    accessNumber: accessNumber ?? jobNon,
+    jobNon: jobNon ?? accessNumber,
+    orderNo: cleanCodeString(finding.orderNo),
+    ttNo: cleanCodeString(finding.ttNo),
+    fibreNumber: cleanCodeString(finding.fibreNumber),
+    l2Dbm,
+    l3Dbm,
+    cableMeters: normalizeNonNegativeNumber(finding.cableMeters),
+    entryFee: finding.entryFee === undefined ? undefined : normalizeNonNegativeNumber(finding.entryFee),
+    installDate: normalizeInstallDate(finding.installDate),
+    serials: deduplicateSerials(finding.serials),
+  };
+}
+
 export async function analyzeGeminiImages(
   apiKey: string, model: string, images: GeminiImage[], request: typeof fetch = fetch,
   timeoutMs = 95_000,
@@ -242,8 +370,10 @@ export async function analyzeGeminiImages(
       continue;
     }
     if (response.ok) break;
-    await response.body?.cancel().catch(() => {});
+    const errPayload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
+    const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
     if (response.status === 401 || response.status === 403) {
+      console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? ' reason=' + safeReason : ''}`);
       throw new GeminiError('Gemini ปฏิเสธสิทธิ์ ตรวจ API key และสิทธิ์ของโปรเจกต์');
     }
     if (response.status === 429) {
@@ -252,14 +382,16 @@ export async function analyzeGeminiImages(
       continue;
     }
     if (response.status === 404) {
-      lastError = new GeminiError('โปรเจกต์นี้เปิดใช้รุ่น Gemini ที่ตั้งไว้ไม่ได้');
+      console.warn(`[gemini] model=${candidate} status=404${safeReason ? ' reason=' + safeReason : ''}`);
+      lastError = new GeminiError(`โปรเจกต์นี้เปิดใช้รุ่น Gemini "${candidate}" ไม่ได้`);
       continue;
     }
     if (response.status >= 500) {
       lastError = new GeminiError('Gemini ยังตอบไม่ได้ (' + response.status + ') รูปที่อัปโหลดแล้วยังอยู่ กดให้ AI อ่านรูปเพื่อลองอีกครั้ง');
       continue;
     }
-    lastError = new GeminiError('Gemini ปฏิเสธคำขอ ตรวจ API key และรุ่นที่ตั้งค่าไว้');
+    console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? ' reason=' + safeReason : ''}`);
+    lastError = new GeminiError(`Gemini ปฏิเสธคำขอสำหรับรุ่น "${candidate}" (HTTP ${response.status}${safeReason ? ': ' + safeReason : ''})`);
   }
   if (!response?.ok) throw lastError ?? new GeminiError('Gemini ปฏิเสธคำขอ ตรวจ API key และรุ่นที่ตั้งค่าไว้');
   const data = await response.json().catch(() => {
@@ -276,7 +408,8 @@ export async function analyzeGeminiImages(
     throw new GeminiError('Gemini ส่งผลกลับมาไม่ครบทุกภาพ ลองตรวจรูปอีกครั้ง');
   }
   const bySlot = new Map(images.map(image => [image.slot, image]));
-  return findings.map(finding => {
+  return findings.map(rawFinding => {
+    const finding = normalizeGeminiFinding(rawFinding);
     const image = bySlot.get(finding.slot);
     if (!finding.categories.includes('l3') || image?.mime !== 'image/jpeg') return finding;
     const decoded = readL3Barcode(image.bytes);

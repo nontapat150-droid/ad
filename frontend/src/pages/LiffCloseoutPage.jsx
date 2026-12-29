@@ -161,18 +161,12 @@ function targetScale(width, height) {
   const longSide = Math.max(width, height);
   const isTallScreenshot = longSide / Math.max(1, shortSide) >= 2.1;
   if (isTallScreenshot) {
-    return Math.min(1, 1200 / shortSide, 3000 / longSide);
+    return Math.min(1, 1280 / shortSide, 3200 / longSide);
   }
-  return Math.min(1, 1800 / longSide);
+  return Math.min(1, 2048 / longSide);
 }
 
 async function compress(file, jpegOnly) {
-  if (file.size <= 220_000 && (file.type === 'image/jpeg' || (!jpegOnly && ['image/png', 'image/webp'].includes(file.type)))) {
-    const original = await createImageBitmap(file);
-    const fits = targetScale(original.width, original.height) === 1;
-    original.close();
-    if (fits) return file;
-  }
   let image;
   try {
     image = await createImageBitmap(file);
@@ -180,23 +174,33 @@ async function compress(file, jpegOnly) {
     throw new Error('เปิดรูปไม่ได้ กรุณาเลือก JPEG, PNG หรือ WebP');
   }
   try {
+    const initialScale = targetScale(image.width, image.height);
+    const acceptableMime = file.type === 'image/jpeg' || (!jpegOnly && ['image/png', 'image/webp'].includes(file.type));
+    // Keep original crisp bytes without lossy re-compression when already within limits and dimensions
+    if (acceptableMime && file.size <= IMAGE_BYTES && initialScale === 1) {
+      return file;
+    }
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('เครื่องนี้บีบอัดรูปไม่ได้');
-    let scale = targetScale(image.width, image.height);
-    for (let attempt = 0; attempt < 9; attempt++) {
+    let scale = initialScale;
+    for (let attempt = 0; attempt < 10; attempt++) {
       canvas.width = Math.max(1, Math.round(image.width * scale));
       canvas.height = Math.max(1, Math.round(image.height * scale));
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // Preserve crisp text/meter/sticker digits (start 0.90, floor 0.68) before downscaling further
+      const quality = Math.max(0.68, 0.90 - attempt * 0.04);
       const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', Math.max(0.58, 0.86 - attempt * 0.05))
+        canvas.toBlob(resolve, 'image/jpeg', quality)
       );
       if (blob && blob.size <= IMAGE_BYTES) {
         return new File([blob], `${file.name.replace(/\.[^.]*$/u, '') || 'evidence'}.jpg`, { type: 'image/jpeg' });
       }
-      if (attempt >= 3) scale *= 0.82;
+      if (attempt >= 2) scale *= 0.84;
     }
     throw new Error('บีบอัดรูปไม่ได้ กรุณาถ่ายหรือเลือกรูปใหม่');
   } finally {

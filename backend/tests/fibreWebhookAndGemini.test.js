@@ -301,3 +301,67 @@ test('LINE commandIntent maps ดูงาน/ดูงานทั้งหม�
     else process.env.PUBLIC_ORIGIN = prevOrigin;
   }
 });
+
+test('normalizeGeminiFinding converts Thai numerals, BE dates, optical dBm, rejects phones as NON, deduplicates serials, and enforces indoor L2 rule', () => {
+  const base = {
+    slot: 1,
+    quality: 'clear',
+    confidence: 0.95,
+    reviewReason: null,
+    categories: ['non', 'l2', 'cable', 'entry_fee'],
+    nonCode: '๐๘๑-๒๓๔-๕๖๗๘', // Thai phone -> must be rejected
+    l2Location: 'outdoor_pole',
+    l2Dbm: 17.5, // positive -> -17.5
+    l3Dbm: 0, // bogus 0.00 REF -> null
+    approved: true,
+    cableMeters: '๑๒๐',
+    entryFee: '๘๐๐',
+    serials: [
+      { device: 'onu', value: 'sn-ab๑๒๓' },
+      { device: 'returned', value: 'SN-AB123' }, // returned MUST win
+      { device: 'playbox', value: 'PB-999' },
+      { device: 'wifi_router', value: 'pb-999' }, // playbox wins over wifi_router
+    ],
+    orderNo: 'P๒๖-๐๐๑ 23',
+    ttNo: 'TT-๙๙',
+    orderType: 'New Connection',
+    accessNumber: '๘๘๐-๑๒๓ ๔๕๖๗',
+    jobNon: null,
+    fibreNumber: 'F๑๒๓๔',
+    customerName: 'สมชาย ใจดี',
+    mainPackage: 'AIS Fibre 500/500',
+    installDate: '๒๕๖๙-๐๓-๑๕', // Buddhist Era 2569 -> 2026-03-15
+    l3Name: null,
+  };
+
+  const normalized = geminiMod.normalizeGeminiFinding(base);
+  assert.equal(normalized.nonCode, null);
+  assert.equal(normalized.accessNumber, '8801234567');
+  assert.equal(normalized.jobNon, '8801234567');
+  assert.equal(normalized.orderNo, 'P2600123');
+  assert.equal(normalized.ttNo, 'TT99');
+  assert.equal(normalized.fibreNumber, 'F1234');
+  assert.equal(normalized.l2Dbm, -17.5);
+  assert.equal(normalized.l3Dbm, null);
+  assert.equal(normalized.cableMeters, 120);
+  assert.equal(normalized.entryFee, 800);
+  assert.equal(normalized.installDate, '2026-03-15');
+  assert.deepEqual(normalized.serials, [
+    { device: 'returned', value: 'sn-ab123' },
+    { device: 'playbox', value: 'PB-999' },
+  ]);
+
+  // Reject out-of-range optical dBm and invalid dates
+  const edge = geminiMod.normalizeGeminiFinding({
+    ...base,
+    l2Dbm: -65,
+    l3Dbm: -0.5,
+    installDate: '2026-02-30',
+    l2Location: 'indoor',
+    categories: ['l2'],
+  });
+  assert.equal(edge.l2Dbm, null);
+  assert.equal(edge.l3Dbm, null);
+  assert.equal(edge.installDate, null);
+  assert.deepEqual(edge.categories, ['other']);
+});

@@ -39033,6 +39033,7 @@ function cleanCode(value) {
   return code.length >= 4 ? code : null;
 }
 function noteDistance(text) {
+  if (!text) return null;
   const thaiDigits = text.replace(/[๐-๙]/gu, (digit) => String(digit.charCodeAt(0) - 3664));
   const match = thaiDigits.match(/^\s*(\d+(?:[.,]\d+)?)\s*(?:เมตร|ม\.?|m)?\s*$/iu);
   return match ? Number(match[1].replace(",", ".")) : null;
@@ -39062,15 +39063,27 @@ function editDistance(a, b, maxDist = 2) {
   }
   return prev[lb];
 }
+var HIGH_CONFIDENCE_THRESHOLD = 0.85;
+var DEGRADED_QUALITY_PENALTY = 0.2;
+function isAuthoritativePhoto(photo) {
+  const finding = photo.finding;
+  if (!finding || photo.categories.includes("unknown")) return false;
+  const quality = finding.quality;
+  if (quality && quality !== "clear") return false;
+  const conf = typeof finding.confidence === "number" ? finding.confidence : 0.8;
+  return quality === "clear" ? conf >= 0.8 : conf >= HIGH_CONFIDENCE_THRESHOLD;
+}
 function photoWeight(photo) {
+  const quality = photo.finding?.quality;
   const base = typeof photo.finding?.confidence === "number" ? photo.finding.confidence : 0.8;
-  const qualityBonus = photo.finding?.quality === "clear" ? 0.25 : 0;
+  const qualityBonus = quality === "clear" ? 0.25 : 0;
+  const degradedPenalty = quality && quality !== "clear" ? DEGRADED_QUALITY_PENALTY : 0;
   const unknownPenalty = photo.categories.includes("unknown") ? 0.35 : 0;
-  return Math.max(0.1, base + qualityBonus - unknownPenalty);
+  return Math.max(0.1, base + qualityBonus - degradedPenalty - unknownPenalty);
 }
 function resolveValues(entries, keyOf, corroboratorKeys, pickBest = (a, b) => b.length > a.length ? b : a) {
   const groups = /* @__PURE__ */ new Map();
-  for (const { value: raw, weight } of entries) {
+  for (const { value: raw, weight, authoritative = false } of entries) {
     const key = keyOf(raw);
     if (!key) continue;
     const entry = groups.get(key);
@@ -39078,24 +39091,47 @@ function resolveValues(entries, keyOf, corroboratorKeys, pickBest = (a, b) => b.
       entry.count += 1;
       entry.totalWeight += weight;
       if (weight > entry.maxWeight) entry.maxWeight = weight;
+      if (authoritative) {
+        entry.authCount += 1;
+        entry.authWeight += weight;
+      }
       entry.best = pickBest(entry.best, raw);
     } else {
-      groups.set(key, { best: raw, count: 1, totalWeight: weight, maxWeight: weight });
+      groups.set(key, {
+        best: raw,
+        count: 1,
+        totalWeight: weight,
+        maxWeight: weight,
+        authCount: authoritative ? 1 : 0,
+        authWeight: authoritative ? weight : 0
+      });
     }
   }
   if (!groups.size) return { conflict: false };
   if (groups.size === 1) return { value: [...groups.values()][0].best, conflict: false };
   const rankGroups = (items) => [...items].sort((a, b) => b.count - a.count || b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || b.best.length - a.best.length);
+  const rankAuthoritative = (items) => [...items].sort((a, b) => b.authCount - a.authCount || b.authWeight - a.authWeight || b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || b.best.length - a.best.length);
   if (corroboratorKeys?.size) {
     const corroborated = [...groups.entries()].filter(([key]) => corroboratorKeys.has(key)).map(([, group]) => group);
     if (corroborated.length) {
       return { value: rankGroups(corroborated)[0].best, conflict: false };
     }
   }
+  const authGroups = [...groups.values()].filter((group) => group.authCount > 0);
+  if (authGroups.length === 1) {
+    return { value: authGroups[0].best, conflict: false };
+  }
+  if (authGroups.length > 1) {
+    const ranked = rankAuthoritative(authGroups);
+    const conflict = ranked[0].authCount === ranked[1].authCount;
+    return { value: ranked[0].best, conflict };
+  }
   return { value: rankGroups([...groups.values()])[0].best, conflict: false };
 }
 function resolveSubsetField(items, keyOf, extraResolver) {
-  const rawValues = distinct(items.map((item) => item.value));
+  const authItems = items.filter((item) => item.authoritative);
+  const activeItems = authItems.length ? authItems : items;
+  const rawValues = distinct(activeItems.map((item) => item.value));
   if (!rawValues.length) return { conflict: false };
   if (rawValues.length === 1) return { value: rawValues[0], conflict: false };
   const sorted = [...rawValues].sort((a, b) => b.length - a.length);
@@ -39113,7 +39149,7 @@ function resolveSubsetField(items, keyOf, extraResolver) {
   if (extra) return { value: extra, conflict: false };
   const repStats = /* @__PURE__ */ new Map();
   const repKeys = representatives.map((rep) => ({ rep, key: keyOf(rep) }));
-  for (const item of items) {
+  for (const item of activeItems) {
     const itemKey = keyOf(item.value);
     const exact = repKeys.find((r) => r.key === itemKey);
     const matching = exact ? [exact] : repKeys.filter((r) => r.key.includes(itemKey));
@@ -39125,12 +39161,42 @@ function resolveSubsetField(items, keyOf, extraResolver) {
     }
   }
   const ranked = [...repStats.entries()].sort((a, b) => b[1].count - a[1].count || b[1].totalWeight - a[1].totalWeight || b[0].length - a[0].length);
-  return { value: ranked.length ? ranked[0][0] : representatives[0], conflict: false };
+  if (!ranked.length) return { value: representatives[0], conflict: false };
+  const conflict = authItems.length > 0 && ranked.length > 1 && ranked[0][1].count === ranked[1][1].count;
+  return { value: ranked[0][0], conflict };
+}
+function resolveNumericConsensus(entries, options = {}) {
+  const { tolerance = 0, tieBreak = (a, b) => b - a } = options;
+  const authEntries = entries.filter((entry) => isAuthoritativePhoto(entry.photo));
+  const pool = authEntries.length ? authEntries : entries;
+  const distinctValues = distinct(pool.map((entry) => entry.value));
+  if (distinctValues.length === 1) return { value: distinctValues[0], conflict: false };
+  const stats = /* @__PURE__ */ new Map();
+  for (const entry of pool) {
+    const item = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
+    item.count += 1;
+    item.totalWeight += entry.weight;
+    if (entry.weight > item.maxWeight) item.maxWeight = entry.weight;
+    stats.set(entry.value, item);
+  }
+  const byCount = [...stats.values()].sort((a, b) => b.count - a.count);
+  if (byCount.length > 1 && byCount[0].count > byCount[1].count) {
+    return { value: byCount[0].value, conflict: false };
+  }
+  if (tolerance > 0 && Math.max(...distinctValues) - Math.min(...distinctValues) <= tolerance) {
+    const sortedNums = pool.map((entry) => entry.value).sort((a, b) => a - b);
+    return { value: sortedNums[Math.floor(sortedNums.length / 2)], conflict: false };
+  }
+  const byWeight = [...stats.values()].sort((a, b) => b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || tieBreak(a.value, b.value));
+  return {
+    value: byWeight[0].value,
+    conflict: authEntries.length > 0 && byCount.length > 1 && byCount[0].count === byCount[1].count
+  };
 }
 function readPackageField(source) {
   const items = source.flatMap((photo) => {
     const cleaned = photo.finding?.mainPackage ? normalizeWhitespace(photo.finding.mainPackage) : "";
-    return cleaned && /^[^\x00-\x1f]{1,320}$/u.test(cleaned) ? [{ value: cleaned, weight: photoWeight(photo) }] : [];
+    return cleaned && /^[^\x00-\x1f]{1,320}$/u.test(cleaned) ? [{ value: cleaned, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
   });
   return resolveSubsetField(items, packageComparable, (representatives) => {
     const speeds = distinct(representatives.flatMap((item) => item.match(/\d{2,4}\s*\/\s*\d{2,4}/gu)?.map((s) => s.replace(/\s+/gu, "")) ?? []));
@@ -39140,7 +39206,7 @@ function readPackageField(source) {
 function readCustomerNameField(source) {
   const items = source.flatMap((photo) => {
     const cleaned = photo.finding?.customerName ? normalizeWhitespace(photo.finding.customerName) : "";
-    return cleaned && /^[^\x00-\x1f]{1,150}$/u.test(cleaned) ? [{ value: cleaned, weight: photoWeight(photo) }] : [];
+    return cleaned && /^[^\x00-\x1f]{1,150}$/u.test(cleaned) ? [{ value: cleaned, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
   });
   const stripHonorific = (s) => s.replace(/^(?:นาย|นางสาว|นาง|น\.ส\.|คุณ|ด\.ช\.|ดช\.|ด\.ญ\.|ดญ\.|mr\.?|mrs\.?|ms\.?|miss)\s*/iu, "").replace(/\s+/gu, "").toLowerCase();
   return resolveSubsetField(items, stripHonorific);
@@ -39231,7 +39297,7 @@ function summarizeGemini(job, evidence, findings) {
     );
     const orderValues = detailPictures.flatMap((photo) => {
       const value = photo.finding?.orderNo?.trim();
-      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo) }] : [];
+      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const orderRes = resolveValues(
       orderValues,
@@ -39240,57 +39306,74 @@ function summarizeGemini(job, evidence, findings) {
       (a, b) => a.length >= b.length ? a : b
     );
     if (orderRes.value) photoData.fields.orderNo = orderRes.value;
+    if (orderRes.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E40\u0E25\u0E02 Order No \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const ttValues = detailPictures.flatMap((photo) => {
       const value = photo.finding?.ttNo?.trim();
-      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo) }] : [];
+      return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const ttRes = resolveValues(ttValues, (v) => cleanCode(v) ?? v.toUpperCase());
     if (ttRes.value) photoData.fields.ttNo = ttRes.value;
+    if (ttRes.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E40\u0E25\u0E02 TT No \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const orderTypeValues = detailPictures.flatMap((photo) => {
       const canonical = canonicalOrderType(photo.finding?.orderType);
-      return canonical ? [{ value: canonical, weight: photoWeight(photo) }] : [];
+      return canonical ? [{ value: canonical, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const orderTypeRes = resolveValues(orderTypeValues, (v) => v);
     if (orderTypeRes.value) photoData.fields.orderType = orderTypeRes.value;
+    if (orderTypeRes.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E07\u0E32\u0E19 (Order Type) \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const detailNons = detailPictures.flatMap((photo) => {
       const code = cleanCode(photo.finding?.accessNumber?.trim() || photo.finding?.jobNon);
-      return code && identifier.test(code) ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }] : [];
+      return code && identifier.test(code) ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const cableFibreEntries = photosFor("cable").flatMap((photo) => {
       const code = cleanCode(photo.finding?.fibreNumber);
-      return code ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }] : [];
+      return code ? [{ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const cableFibreRaw = distinct(cableFibreEntries.map((entry) => entry.value));
     const corroboratingNons = /* @__PURE__ */ new Set([...nonCodes, ...cableFibreRaw]);
     let resolvedNon;
+    let nonConflict = false;
     if (detailNons.length) {
-      resolvedNon = resolveValues(detailNons, (v) => v, corroboratingNons).value;
+      const nonRes = resolveValues(detailNons, (v) => v, corroboratingNons);
+      resolvedNon = nonRes.value;
+      nonConflict = nonRes.conflict;
     } else {
-      const validDeviceNons = allDeviceNonEntries.filter(({ code }) => identifier.test(code)).map(({ photo, code }) => ({ value: code, weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0) }));
+      const validDeviceNons = allDeviceNonEntries.filter(({ code }) => identifier.test(code)).map(({ photo, code }) => ({
+        value: code,
+        weight: photoWeight(photo) + (isAisFibreNon(code) ? 0.5 : 0),
+        authoritative: isAuthoritativePhoto(photo)
+      }));
       if (validDeviceNons.length) {
-        resolvedNon = resolveValues(validDeviceNons, (v) => v, new Set(cableFibreRaw)).value;
+        const nonRes = resolveValues(validDeviceNons, (v) => v, new Set(cableFibreRaw));
+        resolvedNon = nonRes.value;
+        nonConflict = nonRes.conflict;
       }
     }
     if (resolvedNon) {
       photoData.fields.accessNumber = resolvedNon;
       photoData.fields.non = resolvedNon;
     }
+    if (nonConflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E40\u0E25\u0E02 NON \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const cust = readCustomerNameField(detailPictures);
     if (cust.value) photoData.fields.customerName = cust.value;
+    if (cust.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E0A\u0E37\u0E48\u0E2D\u0E25\u0E39\u0E01\u0E04\u0E49\u0E32\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const pkg = readPackageField(detailPictures);
     if (pkg.value) photoData.fields.package = pkg.value;
-    const checkinDatesRaw = photosFor("checkin").flatMap((photo) => photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim()) ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo) }] : []);
-    const detailDatesRaw = detailPictures.flatMap((photo) => photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim()) ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo) }] : []);
+    if (pkg.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E0A\u0E37\u0E48\u0E2D\u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
+    const checkinDatesRaw = photosFor("checkin").flatMap((photo) => photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim()) ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : []);
+    const detailDatesRaw = detailPictures.flatMap((photo) => photo.finding?.installDate && /^\d{4}-\d{2}-\d{2}$/u.test(photo.finding.installDate.trim()) ? [{ value: photo.finding.installDate.trim(), weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : []);
     const checkinDateRes = resolveValues(checkinDatesRaw, (v) => v);
     const detailDateRes = resolveValues(detailDatesRaw, (v) => v);
     if (checkinDateRes.value) {
       photoData.fields.installDate = checkinDateRes.value;
+      if (checkinDateRes.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     } else if (detailDateRes.value) {
       photoData.fields.installDate = detailDateRes.value;
+      if (detailDateRes.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     }
     const l3Values = photosFor("l3").flatMap((photo) => {
       const value = photo.finding?.l3Name?.trim().toUpperCase();
-      return value && /^L3[- ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u.test(value) ? [{ value, weight: photoWeight(photo) }] : [];
+      return value && /^L3[- ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const l3Res = resolveValues(
       l3Values,
@@ -39303,9 +39386,10 @@ function summarizeGemini(job, evidence, findings) {
       }
     );
     if (l3Res.value) photoData.fields.l3 = l3Res.value;
+    if (l3Res.conflict) photoData.conflicts.push("\u0E1E\u0E1A\u0E0A\u0E37\u0E48\u0E2D L3 \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19");
     const cableOrderEntries = photosFor("cable").flatMap((photo) => {
       const code = cleanCode(photo.finding?.orderNo);
-      return code ? [{ value: code, weight: photoWeight(photo) }] : [];
+      return code ? [{ value: code, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
     const expectedOrder = cleanCode(photoData.fields.orderNo);
     const orderCorroborators = expectedOrder ? new Set(
@@ -39350,7 +39434,11 @@ function summarizeGemini(job, evidence, findings) {
       const note = cleanCode(photoData ? photoData.fields.non : job.fields.non ?? job.fields.onu);
       const weightedDeviceNons = allDeviceNonEntries.filter(({ code }) => code.length >= 4).map(({ photo, code }) => {
         const snapped = note && note.length >= 8 && editDistance(code, note, 2) <= 2 ? note : code;
-        return { value: snapped, weight: photoWeight(photo) + (isAisFibreNon(snapped) ? 0.5 : 0) };
+        return {
+          value: snapped,
+          weight: photoWeight(photo) + (isAisFibreNon(snapped) ? 0.5 : 0),
+          authoritative: isAuthoritativePhoto(photo)
+        };
       });
       const deviceRes = resolveValues(weightedDeviceNons, (v) => v, note ? /* @__PURE__ */ new Set([note]) : void 0);
       if (deviceRes.value && note && deviceRes.value !== note) add(category, "different", "\u0E1E\u0E1A NON " + deviceRes.value + " \u0E15\u0E48\u0E32\u0E07\u0E08\u0E32\u0E01\u0E40\u0E25\u0E02 NON \u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19", copies);
@@ -39393,33 +39481,20 @@ function summarizeGemini(job, evidence, findings) {
     } else if (values.length > 1) {
       const normalEntries = rawEntries.filter((entry) => entry.value >= -35 && entry.value <= -5);
       const pool = normalEntries.length ? normalEntries : rawEntries;
-      const poolValues = distinct(pool.map((entry) => entry.value));
-      let chosen;
-      if (poolValues.length === 1) {
-        chosen = poolValues[0];
-      } else {
-        const stats = /* @__PURE__ */ new Map();
-        for (const entry of pool) {
-          const weight = photoWeight(entry.photo);
-          const item = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
-          item.count += 1;
-          item.totalWeight += weight;
-          if (weight > item.maxWeight) item.maxWeight = weight;
-          stats.set(entry.value, item);
+      const numericRes = resolveNumericConsensus(
+        pool.map((entry) => ({ ...entry, weight: photoWeight(entry.photo) })),
+        {
+          tolerance: 0.501,
+          tieBreak: (a, b) => Math.abs(a - -20) - Math.abs(b - -20)
         }
-        const byCount = [...stats.values()].sort((a, b) => b.count - a.count);
-        if (byCount[0].count > byCount[1].count) {
-          chosen = byCount[0].value;
-        } else if (Math.max(...poolValues) - Math.min(...poolValues) <= 0.501) {
-          const sortedNums = pool.map((entry) => entry.value).sort((a, b) => a - b);
-          chosen = sortedNums[Math.floor(sortedNums.length / 2)];
-        } else {
-          const byWeight = [...stats.values()].sort((a, b) => b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || Math.abs(a.value - -20) - Math.abs(b.value - -20));
-          chosen = byWeight[0].value;
-        }
+      );
+      suggestions[column] = numericRes.value;
+      if (numericRes.conflict) {
+        const msg = `\u0E04\u0E48\u0E32 ${category.toUpperCase()} \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19`;
+        reviewFlags.push(msg);
+        if (photoData) photoData.conflicts.push(msg);
       }
-      suggestions[column] = chosen;
-      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + chosen + " dBm", rawEntries.map((entry) => entry.photo));
+      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + numericRes.value + " dBm", rawEntries.map((entry) => entry.photo));
     } else {
       const noMeter = photoData && activeCopies.every((photo) => photo.finding?.[field] == null && !photo.categories.includes("unknown"));
       add(
@@ -39432,7 +39507,18 @@ function summarizeGemini(job, evidence, findings) {
   }
   const cable = photosFor("cable");
   if (cable.length) {
-    const approved = summarizeCable(job.fields.cable, cable, (status, summary, used = cable) => add("cable", status, summary, used));
+    const cableConflictRef = { conflict: false };
+    const approved = summarizeCable(
+      job.fields.cable,
+      cable,
+      (status, summary, used = cable) => add("cable", status, summary, used),
+      cableConflictRef
+    );
+    if (cableConflictRef.conflict) {
+      const msg = "\u0E1E\u0E1A\u0E23\u0E30\u0E22\u0E30\u0E2A\u0E32\u0E22\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19";
+      reviewFlags.push(msg);
+      if (photoData) photoData.conflicts.push(msg);
+    }
     if (photoData && approved !== void 0) suggestions.T = approved;
   }
   const entryFeePhotos = photos.filter((photo) => photo.categories.includes("entry_fee") || typeof photo.finding?.entryFee === "number" && Number.isFinite(photo.finding.entryFee));
@@ -39443,16 +39529,14 @@ function summarizeGemini(job, evidence, findings) {
   if (entryFeeEntries.length) {
     const positives = entryFeeEntries.filter((entry) => entry.value > 0);
     const pool = positives.length ? positives : entryFeeEntries;
-    const stats = /* @__PURE__ */ new Map();
-    for (const entry of pool) {
-      const group = stats.get(entry.value) ?? { value: entry.value, count: 0, totalWeight: 0, maxWeight: 0 };
-      group.count += 1;
-      group.totalWeight += entry.weight;
-      if (entry.weight > group.maxWeight) group.maxWeight = entry.weight;
-      stats.set(entry.value, group);
-    }
-    const chosenFee = [...stats.values()].sort((a, b) => b.count - a.count || b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || b.value - a.value)[0].value;
+    const feeRes = resolveNumericConsensus(pool);
+    const chosenFee = feeRes.value;
     suggestions.Q = chosenFee;
+    if (feeRes.conflict) {
+      const msg = "\u0E1E\u0E1A\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32\u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E0A\u0E31\u0E14\u0E40\u0E08\u0E19";
+      reviewFlags.push(msg);
+      if (photoData) photoData.conflicts.push(msg);
+    }
     const used = pool.filter((entry) => entry.value === chosenFee).map((entry) => entry.photo);
     add("entry_fee", "read", chosenFee === 0 ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 (0 \u0E1A\u0E32\u0E17)" : `\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 ${chosenFee} \u0E1A\u0E32\u0E17`, used);
   } else if (photosFor("entry_fee").length) {
@@ -39600,7 +39684,7 @@ function summarizeGemini(job, evidence, findings) {
     ...photoData ? { photoData } : {}
   };
 }
-function summarizeCable(recordedDistance, photos, add) {
+function summarizeCable(recordedDistance, photos, add, conflictOut) {
   const approvals = distinct(photos.flatMap((photo) => typeof photo.finding?.approved === "boolean" ? [photo.finding.approved] : []));
   const measured = photos.flatMap((photo) => {
     const value = photo.finding?.cableMeters;
@@ -39609,16 +39693,9 @@ function summarizeCable(recordedDistance, photos, add) {
   const pickBestDistance = (items) => {
     const positives = items.filter((item) => item.value > 0);
     const pool = positives.length ? positives : items;
-    const stats = /* @__PURE__ */ new Map();
-    for (const item of pool) {
-      const group = stats.get(item.value) ?? { value: item.value, count: 0, totalWeight: 0, maxWeight: 0 };
-      group.count += 1;
-      group.totalWeight += item.weight;
-      if (item.weight > group.maxWeight) group.maxWeight = item.weight;
-      stats.set(item.value, group);
-    }
-    const ranked = [...stats.values()].sort((a, b) => b.count - a.count || b.totalWeight - a.totalWeight || b.maxWeight - a.maxWeight || b.value - a.value);
-    return ranked[0].value;
+    const resolved = resolveNumericConsensus(pool);
+    if (resolved.conflict && conflictOut) conflictOut.conflict = true;
+    return resolved.value;
   };
   const paired = measured.filter((item) => item.photo.finding?.approved === true);
   const actual2 = noteDistance(recordedDistance);
@@ -39858,6 +39935,124 @@ function pickRotationOrder(primaryModel, customModels) {
   const cooling = all.filter((item) => (rateLimitedUntil.get(item) ?? 0) > now);
   return ready.length ? [...ready, ...cooling] : all;
 }
+var THAI_DIGIT_MAP = {
+  "\u0E50": "0",
+  "\u0E51": "1",
+  "\u0E52": "2",
+  "\u0E53": "3",
+  "\u0E54": "4",
+  "\u0E55": "5",
+  "\u0E56": "6",
+  "\u0E57": "7",
+  "\u0E58": "8",
+  "\u0E59": "9"
+};
+function thaiDigitsToAscii(value) {
+  return value.replace(/[๐-๙]/gu, (ch) => THAI_DIGIT_MAP[ch] ?? ch);
+}
+function cleanCodeString(value) {
+  if (typeof value !== "string") return null;
+  const cleaned = thaiDigitsToAscii(value).normalize("NFKC").trim().replace(/[\s-]+/gu, "");
+  return cleaned || null;
+}
+function isThaiMobilePhone(code) {
+  return /^0[689]\d{8}$/u.test(code);
+}
+function cleanNonField(value) {
+  const cleaned = cleanCodeString(value);
+  if (!cleaned) return null;
+  if (isThaiMobilePhone(cleaned)) return null;
+  return cleaned;
+}
+function normalizeOpticalDbm(value) {
+  if (value === null || value === void 0 || value === "") return null;
+  const raw = typeof value === "string" ? Number(thaiDigitsToAscii(value).trim()) : Number(value);
+  if (!Number.isFinite(raw) || raw === 0) return null;
+  const negative = raw > 0 ? -raw : raw;
+  if (negative > -1 || negative < -60) return null;
+  return Math.round(negative * 100) / 100;
+}
+function normalizeNonNegativeNumber(value) {
+  if (value === null || value === void 0 || value === "") return null;
+  const raw = typeof value === "string" ? Number(thaiDigitsToAscii(value).replace(/,/gu, "").trim()) : Number(value);
+  if (!Number.isFinite(raw) || raw < 0) return null;
+  return raw;
+}
+function normalizeInstallDate(value) {
+  if (typeof value !== "string") return null;
+  const text = thaiDigitsToAscii(value).trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(text);
+  if (!match) return null;
+  let year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year >= 2400 && year <= 2700) year -= 543;
+  const date5 = new Date(Date.UTC(year, month - 1, day));
+  if (date5.getUTCFullYear() !== year || date5.getUTCMonth() !== month - 1 || date5.getUTCDate() !== day) {
+    return null;
+  }
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+var SERIAL_DEVICE_PRIORITY = {
+  returned: 100,
+  onu: 60,
+  playbox: 50,
+  mesh: 45,
+  wifi_router: 40,
+  ip_camera: 35,
+  ata_t3: 30,
+  sim: 25
+};
+function deduplicateSerials(serials) {
+  const bestByKey = /* @__PURE__ */ new Map();
+  const order = [];
+  for (const item of serials ?? []) {
+    const value = thaiDigitsToAscii(String(item.value ?? "")).normalize("NFKC").trim();
+    if (!value) continue;
+    const key = value.toUpperCase();
+    const priority = SERIAL_DEVICE_PRIORITY[item.device] ?? 0;
+    const prev = bestByKey.get(key);
+    if (!prev) {
+      bestByKey.set(key, { device: item.device, value, priority });
+      order.push(key);
+    } else if (priority > prev.priority) {
+      bestByKey.set(key, { device: item.device, value: prev.value, priority });
+    }
+  }
+  return order.map((key) => {
+    const entry = bestByKey.get(key);
+    return { device: entry.device, value: entry.value };
+  });
+}
+function normalizeGeminiFinding(finding) {
+  let categories = [...new Set(finding.categories)];
+  let l2Dbm = normalizeOpticalDbm(finding.l2Dbm);
+  const l3Dbm = normalizeOpticalDbm(finding.l3Dbm);
+  if (finding.l2Location === "indoor") {
+    l2Dbm = null;
+    categories = categories.filter((cat) => cat !== "l2");
+    if (!categories.length) categories = ["other"];
+  }
+  const accessNumber = cleanNonField(finding.accessNumber);
+  const jobNon = cleanNonField(finding.jobNon);
+  const nonCode = cleanNonField(finding.nonCode);
+  return {
+    ...finding,
+    categories,
+    nonCode,
+    accessNumber: accessNumber ?? jobNon,
+    jobNon: jobNon ?? accessNumber,
+    orderNo: cleanCodeString(finding.orderNo),
+    ttNo: cleanCodeString(finding.ttNo),
+    fibreNumber: cleanCodeString(finding.fibreNumber),
+    l2Dbm,
+    l3Dbm,
+    cableMeters: normalizeNonNegativeNumber(finding.cableMeters),
+    entryFee: finding.entryFee === void 0 ? void 0 : normalizeNonNegativeNumber(finding.entryFee),
+    installDate: normalizeInstallDate(finding.installDate),
+    serials: deduplicateSerials(finding.serials)
+  };
+}
 async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeoutMs = 95e3, customModels) {
   if (!images.length) return [];
   if (!GEMINI_MODEL_NAME.test(model)) throw new GeminiError("\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E38\u0E48\u0E19 Gemini \u0E43\u0E19\u0E44\u0E1F\u0E25\u0E4C\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
@@ -39906,9 +40101,10 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
       continue;
     }
     if (response.ok) break;
-    await response.body?.cancel().catch(() => {
-    });
+    const errPayload = await response.json().catch(() => null);
+    const safeReason = sanitizeReason(errPayload?.error?.message, apiKey);
     if (response.status === 401 || response.status === 403) {
+      console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? " reason=" + safeReason : ""}`);
       throw new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E02\u0E2D\u0E07\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C");
     }
     if (response.status === 429) {
@@ -39917,14 +40113,16 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
       continue;
     }
     if (response.status === 404) {
-      lastError = new GeminiError("\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E23\u0E38\u0E48\u0E19 Gemini \u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E44\u0E27\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49");
+      console.warn(`[gemini] model=${candidate} status=404${safeReason ? " reason=" + safeReason : ""}`);
+      lastError = new GeminiError(`\u0E42\u0E1B\u0E23\u0E40\u0E08\u0E01\u0E15\u0E4C\u0E19\u0E35\u0E49\u0E40\u0E1B\u0E34\u0E14\u0E43\u0E0A\u0E49\u0E23\u0E38\u0E48\u0E19 Gemini "${candidate}" \u0E44\u0E21\u0E48\u0E44\u0E14\u0E49`);
       continue;
     }
     if (response.status >= 500) {
       lastError = new GeminiError("Gemini \u0E22\u0E31\u0E07\u0E15\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 (" + response.status + ") \u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E42\u0E2B\u0E25\u0E14\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E2D\u0E22\u0E39\u0E48 \u0E01\u0E14\u0E43\u0E2B\u0E49 AI \u0E2D\u0E48\u0E32\u0E19\u0E23\u0E39\u0E1B\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
       continue;
     }
-    lastError = new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E23\u0E38\u0E48\u0E19\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49");
+    console.warn(`[gemini] model=${candidate} status=${response.status}${safeReason ? " reason=" + safeReason : ""}`);
+    lastError = new GeminiError(`Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D\u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E23\u0E38\u0E48\u0E19 "${candidate}" (HTTP ${response.status}${safeReason ? ": " + safeReason : ""})`);
   }
   if (!response?.ok) throw lastError ?? new GeminiError("Gemini \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18\u0E04\u0E33\u0E02\u0E2D \u0E15\u0E23\u0E27\u0E08 API key \u0E41\u0E25\u0E30\u0E23\u0E38\u0E48\u0E19\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E44\u0E27\u0E49");
   const data = await response.json().catch(() => {
@@ -39944,7 +40142,8 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
     throw new GeminiError("Gemini \u0E2A\u0E48\u0E07\u0E1C\u0E25\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01\u0E20\u0E32\u0E1E \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
   }
   const bySlot = new Map(images.map((image) => [image.slot, image]));
-  return findings.map((finding) => {
+  return findings.map((rawFinding) => {
+    const finding = normalizeGeminiFinding(rawFinding);
     const image = bySlot.get(finding.slot);
     if (!finding.categories.includes("l3") || image?.mime !== "image/jpeg") return finding;
     const decoded = readL3Barcode(image.bytes);
