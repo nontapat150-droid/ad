@@ -448,7 +448,7 @@ export function guessExcelColumnMap(sourceColumns: SheetColumnSample[]): { mappi
     Q: ['ค่าแรกเข้า'],
     R: ['งานภายใน'],
     S: ['ppbord', 'ป้ายโฆษณา'],
-    T: ['สายroll', 'สายrollตามอนุมัติ', 'ระยะสาย'],
+    T: ['สายroll', 'สายrollตามอนุมัติ', 'ระยะสาย', 'ห'],
     U: ['ค่าl2', 'ค่าl2otdr'],
     V: ['สายเดิม'],
     W: ['ปิดโน๊ตงานเกินกำหนดเวลา', 'ปิดงานล่าช้า'],

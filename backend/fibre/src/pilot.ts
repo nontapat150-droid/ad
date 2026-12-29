@@ -328,7 +328,19 @@ export class Pilot {
           const newRemark = String(row.cells[43] ?? '').trim();
           const oldReturned = String(existing.cells[44] ?? '').trim();
           const newReturned = String(row.cells[44] ?? '').trim();
-          if (oldRemark !== newRemark || oldReturned !== newReturned) {
+          let hasCellDiff = oldRemark !== newRemark || oldReturned !== newReturned;
+          if (!hasCellDiff) {
+            for (let colIdx = 1; colIdx < Math.max(existing.cells.length, row.cells.length); colIdx++) {
+              if (colIdx === 43 || colIdx === 44) continue;
+              const prevVal = String(existing.cells[colIdx] ?? '').trim();
+              const nextVal = String(row.cells[colIdx] ?? '').trim();
+              if (nextVal !== '' && nextVal !== prevVal) {
+                hasCellDiff = true;
+                break;
+              }
+            }
+          }
+          if (hasCellDiff) {
             update.push({
               row: row.row,
               existingRowId: existing.id,
@@ -383,17 +395,29 @@ export class Pilot {
         for (const incoming of parsed.rows) {
           const existing = byPair.get(`${incoming.orderNo}\0${incoming.accessNumber}`);
           if (!existing) continue;
-          const oldRemark = String(existing.cells[43] ?? '').trim();
-          const newRemark = String(incoming.cells[43] ?? '').trim();
-          const oldReturned = String(existing.cells[44] ?? '').trim();
-          const newReturned = String(incoming.cells[44] ?? '').trim();
-          if (oldRemark === newRemark && oldReturned === newReturned) continue;
-          existing.cells[43] = newRemark || null;
-          existing.cells[44] = newReturned || null;
+          const colUpdates: Record<string, string | number | boolean | null> = {};
+          let rowChanged = false;
+          const maxLen = Math.max(existing.cells.length, incoming.cells.length, 45);
+          for (let colIdx = 1; colIdx < maxLen; colIdx++) {
+            const oldVal = existing.cells[colIdx] ?? null;
+            const newVal = incoming.cells[colIdx] ?? null;
+            const oldText = String(oldVal ?? '').trim();
+            const newText = String(newVal ?? '').trim();
+            // For AR (43: หมายเหตุ) and AS (44: อุปกรณ์ส่งคืน), allow clearing when blank;
+            // for all other columns (B..AQ), update whenever incoming has a non-empty changed value.
+            const shouldUpdate = (colIdx === 43 || colIdx === 44)
+              ? oldText !== newText
+              : (newText !== '' && oldText !== newText);
+            if (!shouldUpdate) continue;
+            existing.cells[colIdx] = newText === '' ? null : newVal;
+            const colLetter = columnName(colIdx + 1);
+            colUpdates[colLetter] = newText === '' ? null : newVal;
+            rowChanged = true;
+          }
+          if (!rowChanged) continue;
           existing.updatedColumns = {
             ...existing.updatedColumns,
-            ...(oldRemark !== newRemark ? { AR: newRemark || null } : {}),
-            ...(oldReturned !== newReturned ? { AS: newReturned || null } : {}),
+            ...colUpdates,
           };
           updatedCount++;
         }

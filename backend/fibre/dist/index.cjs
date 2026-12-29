@@ -40181,7 +40181,7 @@ function guessExcelColumnMap(sourceColumns) {
     Q: ["\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32"],
     R: ["\u0E07\u0E32\u0E19\u0E20\u0E32\u0E22\u0E43\u0E19"],
     S: ["ppbord", "\u0E1B\u0E49\u0E32\u0E22\u0E42\u0E06\u0E29\u0E13\u0E32"],
-    T: ["\u0E2A\u0E32\u0E22roll", "\u0E2A\u0E32\u0E22roll\u0E15\u0E32\u0E21\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34", "\u0E23\u0E30\u0E22\u0E30\u0E2A\u0E32\u0E22"],
+    T: ["\u0E2A\u0E32\u0E22roll", "\u0E2A\u0E32\u0E22roll\u0E15\u0E32\u0E21\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34", "\u0E23\u0E30\u0E22\u0E30\u0E2A\u0E32\u0E22", "\u0E2B"],
     U: ["\u0E04\u0E48\u0E32l2", "\u0E04\u0E48\u0E32l2otdr"],
     V: ["\u0E2A\u0E32\u0E22\u0E40\u0E14\u0E34\u0E21"],
     W: ["\u0E1B\u0E34\u0E14\u0E42\u0E19\u0E4A\u0E15\u0E07\u0E32\u0E19\u0E40\u0E01\u0E34\u0E19\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E40\u0E27\u0E25\u0E32", "\u0E1B\u0E34\u0E14\u0E07\u0E32\u0E19\u0E25\u0E48\u0E32\u0E0A\u0E49\u0E32"],
@@ -42082,7 +42082,19 @@ var Pilot = class {
           const newRemark = String(row.cells[43] ?? "").trim();
           const oldReturned = String(existing.cells[44] ?? "").trim();
           const newReturned = String(row.cells[44] ?? "").trim();
-          if (oldRemark !== newRemark || oldReturned !== newReturned) {
+          let hasCellDiff = oldRemark !== newRemark || oldReturned !== newReturned;
+          if (!hasCellDiff) {
+            for (let colIdx = 1; colIdx < Math.max(existing.cells.length, row.cells.length); colIdx++) {
+              if (colIdx === 43 || colIdx === 44) continue;
+              const prevVal = String(existing.cells[colIdx] ?? "").trim();
+              const nextVal = String(row.cells[colIdx] ?? "").trim();
+              if (nextVal !== "" && nextVal !== prevVal) {
+                hasCellDiff = true;
+                break;
+              }
+            }
+          }
+          if (hasCellDiff) {
             update.push({
               row: row.row,
               existingRowId: existing.id,
@@ -42136,17 +42148,25 @@ var Pilot = class {
         for (const incoming of parsed.rows) {
           const existing = byPair.get(`${incoming.orderNo}\0${incoming.accessNumber}`);
           if (!existing) continue;
-          const oldRemark = String(existing.cells[43] ?? "").trim();
-          const newRemark = String(incoming.cells[43] ?? "").trim();
-          const oldReturned = String(existing.cells[44] ?? "").trim();
-          const newReturned = String(incoming.cells[44] ?? "").trim();
-          if (oldRemark === newRemark && oldReturned === newReturned) continue;
-          existing.cells[43] = newRemark || null;
-          existing.cells[44] = newReturned || null;
+          const colUpdates = {};
+          let rowChanged = false;
+          const maxLen = Math.max(existing.cells.length, incoming.cells.length, 45);
+          for (let colIdx = 1; colIdx < maxLen; colIdx++) {
+            const oldVal = existing.cells[colIdx] ?? null;
+            const newVal = incoming.cells[colIdx] ?? null;
+            const oldText = String(oldVal ?? "").trim();
+            const newText = String(newVal ?? "").trim();
+            const shouldUpdate = colIdx === 43 || colIdx === 44 ? oldText !== newText : newText !== "" && oldText !== newText;
+            if (!shouldUpdate) continue;
+            existing.cells[colIdx] = newText === "" ? null : newVal;
+            const colLetter = columnName(colIdx + 1);
+            colUpdates[colLetter] = newText === "" ? null : newVal;
+            rowChanged = true;
+          }
+          if (!rowChanged) continue;
           existing.updatedColumns = {
             ...existing.updatedColumns,
-            ...oldRemark !== newRemark ? { AR: newRemark || null } : {},
-            ...oldReturned !== newReturned ? { AS: newReturned || null } : {}
+            ...colUpdates
           };
           updatedCount++;
         }
