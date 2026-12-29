@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { buildSync } = require('esbuild');
 const path = require('node:path');
 
@@ -263,4 +264,71 @@ test('truncated-only Order No. triggers incomplete 17-char reviewFlags warning a
   assert.equal(result.photoData.fields.orderNo, '2612231029');
   assert.equal(result.needsReview, true);
   assert.ok((result.reviewFlags ?? []).includes('เลข Order No. "2612231029" ไม่ครบ 17 หลัก (ปกติขึ้นต้น P + ตัวเลข 16 หลัก เช่น P2612231029175484) — กรุณาตรวจสอบ'));
+});
+
+test('admin full re-analyze updates Order No. and NON on pending_match photoOnly job and auto-matches Excel row', async () => {
+  const { Pilot } = loadTsModule('pilot.ts');
+  const jobId = '11111111-1111-4111-8111-111111111111';
+  const batchId = 'a'.repeat(32);
+  const rowId = `${batchId}:2`;
+  const fakeBytes = Buffer.from('fake-jpeg');
+  const fakeChecksum = createHash('sha256').update(fakeBytes).digest('hex');
+  const ev = [{ ...makeEvidence(1)[0], checksum: fakeChecksum }];
+  const data = {
+    batches: [{
+      id: batchId, name: 'test.xlsx', sheet: 'Sheet1', sourceId: 'src-1',
+      createdAt: '2026-12-01T00:00:00.000Z', rowCount: 1, ready: true, active: true, period: '2026-12',
+    }],
+    rows: [{
+      id: rowId, batchId, row: 2, orderNo: 'P2612231029175484', accessNumber: '8801234567',
+      cells: Array.from({ length: 45 }, () => null),
+    }],
+    jobs: [{
+      id: jobId, owner: 'U' + '1'.repeat(32), ownerName: 'ช่างเอก', photoOnly: true,
+      batchId, rowId: null, folderId: 'folder-1', rawNote: '',
+      fields: { orderNo: '2612231029', accessNumber: '8800000000', non: '8800000000' },
+      evidence: ev,
+      createdAt: '2026-12-23T01:00:00.000Z', updatedAt: '2026-12-23T01:00:00.000Z',
+      submittedAt: '2026-12-23T02:00:00.000Z', state: 'pending_match', status: 'SUBMITTED', reason: 'missing',
+      gemini: {
+        state: 'complete', model: 'gemini-2.5-flash', findingsModel: 'gemini-2.5-flash',
+        startedAt: '2026-12-23T01:00:00.000Z', completedAt: '2026-12-23T01:01:00.000Z',
+        imageCount: 1, processedCount: 1, totalCount: 1,
+        findingsByChecksum: { [fakeChecksum]: makeFinding(1, { orderNo: '2612231029', accessNumber: '8800000000' }) },
+        checks: [], suggestions: {}, classifications: {}, nonCodes: ['8800000000'],
+      },
+    }],
+    reviews: [],
+  };
+  data.rows[0].cells[27] = 'New Connection';
+
+  const pilot = new Pilot({
+    registry: {
+      read: async (fn) => fn(data),
+      change: async (fn) => fn(data),
+      readJob: async (id) => data.jobs.find((j) => j.id === id) ?? null,
+    },
+    files: {
+      get: async () => ({ bytes: fakeBytes, mime: 'image/jpeg' }),
+    },
+  });
+
+  await pilot.requestAdminRerun('bo-admin-1', jobId, 'full');
+  assert.deepEqual(data.jobs[0].gemini.findingsByChecksum, {});
+
+  await pilot.analyzeEvidence(jobId, 'gemini-2.5-flash', async () => [
+    makeFinding(1, {
+      quality: 'clear', confidence: 0.96,
+      orderNo: 'P2612231029175484', accessNumber: '8801234567', orderType: 'New Connection',
+    }),
+  ], true);
+
+  const updated = data.jobs[0];
+  assert.equal(updated.fields.orderNo, 'P2612231029175484');
+  assert.equal(updated.fields.accessNumber, '8801234567');
+  assert.equal(updated.fields.non, '8801234567');
+  assert.equal(updated.state, 'submitted');
+  assert.equal(updated.rowId, rowId);
+  assert.equal(updated.status, 'SUBMITTED');
+  assert.ok(updated.logs.some((log) => log.message === 'AI ตรวจใหม่และจับคู่แถว Excel สำเร็จ'));
 });

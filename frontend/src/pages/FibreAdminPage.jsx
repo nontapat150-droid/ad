@@ -212,6 +212,13 @@ export default function FibreAdminPage() {
         failures = 0;
         setDetail((current) => (current?.job?.id === currentJobId ? {
           ...current,
+          job: refreshed.job ?? current.job,
+          row: refreshed.row,
+          headers: refreshed.headers,
+          candidates: refreshed.candidates,
+          duplicateOrderJobs: refreshed.duplicateOrderJobs,
+          sameNonCount: refreshed.sameNonCount,
+          late: refreshed.late,
           gemini: refreshed.gemini,
           geminiPending: refreshed.geminiPending,
           geminiEnabled: refreshed.geminiEnabled,
@@ -219,7 +226,10 @@ export default function FibreAdminPage() {
           nonCodes: refreshed.nonCodes,
         } : current));
         if (refreshed.geminiPending) timer = setTimeout(refreshGemini, 2500);
-        else updateListingNonCodes(currentJobId, refreshed.nonCodes);
+        else {
+          updateListingNonCodes(currentJobId, refreshed.nonCodes);
+          void refresh(true);
+        }
       } catch (problem) {
         if (!active) return;
         if (++failures <= 3) {
@@ -232,7 +242,7 @@ export default function FibreAdminPage() {
     };
     timer = setTimeout(refreshGemini, 2500);
     return () => { active = false; clearTimeout(timer); };
-  }, [currentJobId, geminiPending, jobOpen, updateListingNonCodes, showDetailError]);
+  }, [currentJobId, geminiPending, jobOpen, updateListingNonCodes, showDetailError, refresh]);
 
   function confirmLeaveReview() {
     return !changedReview.length || window.confirm('ยังไม่ได้บันทึกผลตรวจที่แก้ไข ต้องการออกจากงานนี้หรือไม่?');

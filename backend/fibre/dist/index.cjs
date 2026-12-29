@@ -42942,8 +42942,39 @@ var Pilot = class {
         for (const entry of pendingLogs) appendJobLog(job, entry);
         const saved = job.gemini;
         if (saved?.attemptId === reserved.attemptId && reviewInputKey(job) === reserved.inputKey) {
-          if (job.photoOnly && job.state === "draft" && outcome.state === "complete" && outcome.photoData) {
-            job.fields = { ...parseNote(""), ...outcome.photoData.fields };
+          if (job.photoOnly && outcome.state === "complete" && outcome.photoData) {
+            if (job.state === "draft") {
+              job.fields = { ...parseNote(""), ...outcome.photoData.fields };
+            } else {
+              const incoming = outcome.photoData.fields;
+              for (const [key, rawVal] of Object.entries(incoming)) {
+                if (typeof rawVal === "string" && rawVal.trim()) {
+                  job.fields[key] = rawVal.trim();
+                }
+              }
+              if (incoming.accessNumber?.trim()) {
+                job.fields.accessNumber = incoming.accessNumber.trim();
+                job.fields.non = incoming.accessNumber.trim();
+              } else if (incoming.non?.trim()) {
+                job.fields.non = incoming.non.trim();
+                job.fields.accessNumber = incoming.non.trim();
+              }
+              job.updatedAt = timestamp();
+              if (job.state === "pending_match" && job.fields.accessNumber) {
+                const eligible = receivingBatches(data, job.batchId);
+                const allEligibleRows = data.rows.filter((row) => eligible.has(row.batchId));
+                const matched = matchPhotoRows(allEligibleRows, job.fields.accessNumber, job.fields.orderNo, job.fields.orderType).row;
+                if (matched && !data.jobs.some((other) => other.id !== job.id && other.rowId === matched.id)) {
+                  assignJob(job, matched);
+                  setJobStatus(job, "SUBMITTED", null);
+                  appendJobLog(job, {
+                    stage: "AI_SUMMARY",
+                    level: "info",
+                    message: "AI \u0E15\u0E23\u0E27\u0E08\u0E43\u0E2B\u0E21\u0E48\u0E41\u0E25\u0E30\u0E08\u0E31\u0E1A\u0E04\u0E39\u0E48\u0E41\u0E16\u0E27 Excel \u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"
+                  });
+                }
+              }
+            }
           }
           job.gemini = {
             ...saved,

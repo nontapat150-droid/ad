@@ -1168,8 +1168,39 @@ export class Pilot {
         for (const entry of pendingLogs) appendJobLog(job, entry);
         const saved = job.gemini;
         if (saved?.attemptId === reserved.attemptId && reviewInputKey(job) === reserved.inputKey) {
-          if (job.photoOnly && job.state === 'draft' && outcome.state === 'complete' && outcome.photoData) {
-            job.fields = { ...parseNote(''), ...outcome.photoData.fields };
+          if (job.photoOnly && outcome.state === 'complete' && outcome.photoData) {
+            if (job.state === 'draft') {
+              job.fields = { ...parseNote(''), ...outcome.photoData.fields };
+            } else {
+              const incoming = outcome.photoData.fields;
+              for (const [key, rawVal] of Object.entries(incoming)) {
+                if (typeof rawVal === 'string' && rawVal.trim()) {
+                  job.fields[key as keyof NoteValues] = rawVal.trim();
+                }
+              }
+              if (incoming.accessNumber?.trim()) {
+                job.fields.accessNumber = incoming.accessNumber.trim();
+                job.fields.non = incoming.accessNumber.trim();
+              } else if (incoming.non?.trim()) {
+                job.fields.non = incoming.non.trim();
+                job.fields.accessNumber = incoming.non.trim();
+              }
+              job.updatedAt = timestamp();
+              if (job.state === 'pending_match' && job.fields.accessNumber) {
+                const eligible = receivingBatches(data, job.batchId);
+                const allEligibleRows = data.rows.filter(row => eligible.has(row.batchId));
+                const matched = matchPhotoRows(allEligibleRows, job.fields.accessNumber, job.fields.orderNo, job.fields.orderType).row;
+                if (matched && !data.jobs.some(other => other.id !== job.id && other.rowId === matched.id)) {
+                  assignJob(job, matched);
+                  setJobStatus(job, 'SUBMITTED', null);
+                  appendJobLog(job, {
+                    stage: 'AI_SUMMARY',
+                    level: 'info',
+                    message: 'AI ตรวจใหม่และจับคู่แถว Excel สำเร็จ',
+                  });
+                }
+              }
+            }
           }
           job.gemini = {
             ...saved, ...outcome, findingsModel: model, findingsByChecksum: { ...findingsByChecksum },
