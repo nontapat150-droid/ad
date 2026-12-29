@@ -94,11 +94,38 @@ function sanitizeReason(reason: unknown, apiKey: string): string {
   return text.length > 160 ? text.slice(0, 160) + '…' : text;
 }
 
+const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
+
+export function geminiApiBaseUrl(env: GeminiEnvironment = process.env): string {
+  const raw = env.GEMINI_API_BASE_URL?.trim();
+  if (!raw) return DEFAULT_GEMINI_API_BASE_URL;
+  const normalized = raw.replace(/\/+$/u, '').replace(/\/v1beta$/iu, '').replace(/\/+$/u, '');
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return DEFAULT_GEMINI_API_BASE_URL;
+    }
+    return normalized;
+  } catch {
+    return DEFAULT_GEMINI_API_BASE_URL;
+  }
+}
+
+function geminiHeaders(apiKey: string, extra?: Record<string, string>, env: GeminiEnvironment = process.env): Record<string, string> {
+  const headers: Record<string, string> = {
+    ...(extra ?? {}),
+    'x-goog-api-key': apiKey,
+  };
+  const proxyToken = env.GEMINI_PROXY_TOKEN?.trim();
+  if (proxyToken) headers['x-gemini-proxy-token'] = proxyToken;
+  return headers;
+}
+
 export async function verifyGeminiKey(apiKey: string, model: string, request: typeof fetch = fetch) {
   let response: Response;
   try {
-    response = await request('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model), {
-      headers: { 'x-goog-api-key': apiKey },
+    response = await request(`${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(model)}`, {
+      headers: geminiHeaders(apiKey),
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),
     });
@@ -151,10 +178,10 @@ export async function analyzeGeminiImages(
   let lastError: GeminiError | undefined;
   let response: Response | undefined;
   for (const candidate of candidates) {
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + candidate + ':generateContent';
+    const url = `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
     const options: RequestInit = {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      headers: geminiHeaders(apiKey, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         generationConfig: {
@@ -344,10 +371,10 @@ export async function mapExcelColumnsWithGemini(
   const candidates = rotationCandidates(config.model);
   for (const candidate of candidates) {
     const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(candidate) + ':generateContent',
+      `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
+        headers: geminiHeaders(config.apiKey, { 'Content-Type': 'application/json' }),
         signal: AbortSignal.timeout(25_000),
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],

@@ -169,3 +169,54 @@ test('DEFAULT_GEMINI_MODEL is gemini-2.5-flash and verifyGeminiKey reports 404 v
     },
   );
 });
+
+test('GEMINI_API_BASE_URL (with and without trailing /v1beta) and GEMINI_PROXY_TOKEN are used by verifyGeminiKey', async () => {
+  const prevBase = process.env.GEMINI_API_BASE_URL;
+  const prevProxy = process.env.GEMINI_PROXY_TOKEN;
+  const captured = [];
+  const fakeFetch = async (url, init) => {
+    captured.push({ url, headers: init?.headers });
+    return new Response(JSON.stringify({ supportedGenerationMethods: ['generateContent'] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    // Without trailing /v1beta
+    process.env.GEMINI_API_BASE_URL = 'https://gateway.example.com/v1/acct/gw/google-ai-studio/';
+    process.env.GEMINI_PROXY_TOKEN = 'proxy-secret-token';
+    await geminiMod.verifyGeminiKey('AIzaDummyKey', 'gemini-2.5-flash', fakeFetch);
+
+    // With trailing /v1beta/
+    process.env.GEMINI_API_BASE_URL = 'https://relay.example.workers.dev/v1beta/';
+    delete process.env.GEMINI_PROXY_TOKEN;
+    await geminiMod.verifyGeminiKey('AIzaDummyKey', 'gemini-2.5-flash-lite', fakeFetch);
+
+    // Invalid (non-https) falls back to Google default
+    assert.equal(
+      geminiMod.geminiApiBaseUrl({ GEMINI_API_BASE_URL: 'http://insecure.example.com' }),
+      'https://generativelanguage.googleapis.com',
+    );
+  } finally {
+    if (prevBase === undefined) delete process.env.GEMINI_API_BASE_URL;
+    else process.env.GEMINI_API_BASE_URL = prevBase;
+    if (prevProxy === undefined) delete process.env.GEMINI_PROXY_TOKEN;
+    else process.env.GEMINI_PROXY_TOKEN = prevProxy;
+  }
+
+  assert.equal(captured.length, 2);
+  assert.equal(
+    captured[0].url,
+    'https://gateway.example.com/v1/acct/gw/google-ai-studio/v1beta/models/gemini-2.5-flash',
+  );
+  assert.equal(captured[0].headers['x-goog-api-key'], 'AIzaDummyKey');
+  assert.equal(captured[0].headers['x-gemini-proxy-token'], 'proxy-secret-token');
+
+  assert.equal(
+    captured[1].url,
+    'https://relay.example.workers.dev/v1beta/models/gemini-2.5-flash-lite',
+  );
+  assert.equal(captured[1].headers['x-goog-api-key'], 'AIzaDummyKey');
+  assert.equal(captured[1].headers['x-gemini-proxy-token'], undefined);
+});
