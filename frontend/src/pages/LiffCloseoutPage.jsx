@@ -542,13 +542,17 @@ function Technician({ demo, displayName }) {
     }
   }
 
-  async function analyze(id) {
+  async function analyze(id, forceRetry = false) {
     setBusy(true);
     setReading(true);
     message.clear();
     try {
       const previous = await techApi(`/tech/analysis/${encodeURIComponent(id)}`);
-      const retry = previous?.state === 'error';
+      const retry = forceRetry || previous?.state === 'error';
+      if (forceRetry) {
+        setManual(emptyManual);
+        setAck(false);
+      }
       const next = await techPost(`/tech/analyze/${encodeURIComponent(id)}`, { retry });
       if (next) showReport(next);
       else await waitForReport(id, retry && previous?.state !== 'running' ? previous?.startedAt : undefined);
@@ -1144,26 +1148,38 @@ function Technician({ demo, displayName }) {
                 </div>
               )}
               {step === 'result' && job?.state === 'draft' && (photoFlow ? report?.state === 'complete' : Boolean(fields)) && (
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={busy || uploading || Boolean(dupCheck.duplicateOrder) || (!photoFlow && dirty)}
-                  onClick={() => {
-                    if (dupCheck.duplicateOrder) {
-                      message.fail(new Error(`พบงานซ้ำ! เลข Order No. "${dupCheck.duplicateOrder.orderNo || effectiveOrderNo}" ถูกปิดงานไปแล้ว`));
-                      return;
-                    }
-                    if (mustAck && !ack) {
-                      message.fail(new Error('กรุณาติ๊กยืนยันด้านบนก่อนกดส่งงาน'));
-                      ackRef.current?.focus();
-                      ackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      return;
-                    }
-                    void submit();
-                  }}
-                >
-                  <Send size={17} aria-hidden="true" />ส่งให้แอดมิน
-                </button>
+                <div className="tech-sticky-row">
+                  {photoFlow && ready.length > 0 && (
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={busy || uploading}
+                      onClick={() => void analyze(job.id, true)}
+                    >
+                      <RotateCcw size={16} aria-hidden="true" />อ่านรูปอีกครั้ง
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={busy || uploading || Boolean(dupCheck.duplicateOrder) || (!photoFlow && dirty)}
+                    onClick={() => {
+                      if (dupCheck.duplicateOrder) {
+                        message.fail(new Error(`พบงานซ้ำ! เลข Order No. "${dupCheck.duplicateOrder.orderNo || effectiveOrderNo}" ถูกปิดงานไปแล้ว`));
+                        return;
+                      }
+                      if (mustAck && !ack) {
+                        message.fail(new Error('กรุณาติ๊กยืนยันด้านบนก่อนกดส่งงาน'));
+                        ackRef.current?.focus();
+                        ackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        return;
+                      }
+                      void submit();
+                    }}
+                  >
+                    <Send size={17} aria-hidden="true" />ส่งให้แอดมิน
+                  </button>
+                </div>
               )}
               {job?.submittedAt && (
                 <div className="tech-sticky-row">
