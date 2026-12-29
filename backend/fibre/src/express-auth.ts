@@ -7,7 +7,7 @@ import type { Actor } from './pilot';
 
 export const TECH_COOKIE = 'fibre_pilot';
 export const MEDIA_COOKIE = 'fibre_media';
-const SESSION_TTL = 8 * 60 * 60;
+const SESSION_TTL = 7 * 24 * 60 * 60; // 7 days
 const demoSecret = randomBytes(32).toString('hex');
 const localHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 

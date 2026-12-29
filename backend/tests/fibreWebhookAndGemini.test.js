@@ -28,6 +28,7 @@ function signBody(body, secret) {
 }
 
 const lineMod = loadTsModule('line.ts');
+const lineAccessMod = loadTsModule('line-access.ts');
 const geminiMod = loadTsModule('gemini.ts');
 
 test('LINE webhook join event discovers group with fallback name without auto-activating', async () => {
@@ -125,6 +126,11 @@ test('DEFAULT_GEMINI_MODEL is gemini-2.5-flash and verifyGeminiKey reports 404 v
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
     'gemini-2.0-flash',
+    'gemini-2.5-pro',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-4-hydrogen',
   ]);
 
   const fakeKey = 'AIzaSyTESTSECRETKEY1234567890';
@@ -219,4 +225,79 @@ test('GEMINI_API_BASE_URL (with and without trailing /v1beta) and GEMINI_PROXY_T
   );
   assert.equal(captured[1].headers['x-goog-api-key'], 'AIzaDummyKey');
   assert.equal(captured[1].headers['x-gemini-proxy-token'], undefined);
+});
+
+test('multi-model rotation honors custom order and supportsThinkingLevelLow matches Gemini 3.x only', () => {
+  assert.equal(geminiMod.GEMINI_ROTATION_MODELS.length, 8);
+
+  // Custom order: primary first, followed by unique custom pool in exact order
+  assert.deepEqual(
+    geminiMod.pickRotationOrder('gemini-3.8-flash', ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-4-hydrogen']),
+    ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen'],
+  );
+
+  // Empty custom pool falls back to all 8 preset models with primary first
+  const fallbackOrder = geminiMod.pickRotationOrder('gemini-4-hydrogen', []);
+  assert.equal(fallbackOrder[0], 'gemini-4-hydrogen');
+  assert.equal(fallbackOrder.length, 8);
+
+  // thinkingConfig: { thinkingLevel: 'LOW' } only for Gemini 3.x models
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-3.8-flash'), true);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-3.5-flash-lite'), true);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-3.1-flash-lite'), true);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-2.5-flash'), false);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-2.0-flash'), false);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-2.5-pro'), false);
+  assert.equal(geminiMod.supportsThinkingLevelLow('gemini-4-hydrogen'), false);
+});
+
+test('v2 technician ticket issues/verifies with 24h TTL and rejects tampered, wrong group, and expired tokens', () => {
+  const secret = 's'.repeat(40);
+  const uid = 'U' + '1'.repeat(32);
+  const gid = 'C' + '2'.repeat(32);
+  const otherGid = 'C' + '3'.repeat(32);
+  const now = 1_700_000_000_000;
+
+  const ticket = lineAccessMod.issueTechnicianMenu(uid, gid, secret, now);
+  assert.ok(ticket.startsWith('v2.'));
+
+  // Valid within 24h
+  assert.deepEqual(
+    lineAccessMod.verifyTechnicianTicket(ticket, gid, secret, now + 23 * 60 * 60_000),
+    { userId: uid, groupId: gid },
+  );
+  assert.equal(lineAccessMod.checkTechnicianMenu(ticket, uid, gid, secret, now + 1000), true);
+
+  // Tampered signature
+  const tampered = ticket.slice(0, -1) + (ticket.endsWith('A') ? 'B' : 'A');
+  assert.equal(lineAccessMod.verifyTechnicianTicket(tampered, gid, secret, now + 1000), null);
+
+  // Wrong active group
+  assert.equal(lineAccessMod.verifyTechnicianTicket(ticket, otherGid, secret, now + 1000), null);
+  assert.equal(lineAccessMod.checkTechnicianMenu(ticket, uid, otherGid, secret, now + 1000), false);
+
+  // Expired (> 24h)
+  assert.equal(lineAccessMod.verifyTechnicianTicket(ticket, gid, secret, now + 24 * 60 * 60_000 + 1), null);
+});
+
+test('LINE commandIntent maps ดูงาน/ดูงานทั้งหมด to jobs and technicianMenu emits direct https PUBLIC_ORIGIN /liff URLs', () => {
+  assert.equal(lineMod.commandIntent('ดูงาน'), 'jobs');
+  assert.equal(lineMod.commandIntent('ดูงานทั้งหมด'), 'jobs');
+  assert.equal(lineMod.commandIntent('งานของฉัน'), 'jobs');
+
+  const prevOrigin = process.env.PUBLIC_ORIGIN;
+  process.env.PUBLIC_ORIGIN = 'https://bonusais.com/';
+  try {
+    const flex = lineMod.technicianMenu('', 'menu', 'v2.abc.sig');
+    const buttons = flex.contents.body.contents[1].contents;
+    assert.equal(buttons.length, 3);
+    assert.equal(buttons[0].action.label, 'ปิดงาน');
+    assert.equal(buttons[0].action.uri, 'https://bonusais.com/liff?ticket=v2.abc.sig');
+    assert.equal(buttons[1].action.label, 'ดูงานทั้งหมด');
+    assert.equal(buttons[1].action.uri, 'https://bonusais.com/liff?view=jobs&ticket=v2.abc.sig');
+    assert.equal(buttons[2].action.uri, 'https://bonusais.com/liff?view=help&ticket=v2.abc.sig');
+  } finally {
+    if (prevOrigin === undefined) delete process.env.PUBLIC_ORIGIN;
+    else process.env.PUBLIC_ORIGIN = prevOrigin;
+  }
 });

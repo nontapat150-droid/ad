@@ -1,4 +1,4 @@
-import { Bot, Database, RefreshCw, Save } from 'lucide-react';
+import { Bot, Database, Plus, RefreshCw, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import api from '../../api/axios';
@@ -8,11 +8,37 @@ import { Messages } from './Messages';
 
 const endpoint = '/fibre/admin/settings';
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-const GEMINI_MODEL_PRESETS = [
+const MAX_ROTATION_MODELS = 10;
+const MODEL_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const GEMINI_PRESETS = [
   { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (แนะนำ)' },
   { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite' },
   { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
+  { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' },
+  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite' },
+  { id: 'gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite' },
+  { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen' },
 ];
+const DEFAULT_MODEL_IDS = GEMINI_PRESETS.map((item) => item.id);
+const PRESET_LABEL_MAP = new Map(GEMINI_PRESETS.map((item) => [item.id, item.label]));
+
+function mergeUnique(items) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of items) {
+    const value = String(raw ?? '').trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+function normalizeRotationModels(list, primary) {
+  const trimmedPrimary = String(primary ?? '').trim() || DEFAULT_GEMINI_MODEL;
+  return mergeUnique([trimmedPrimary, ...(Array.isArray(list) ? list : [])]).slice(0, MAX_ROTATION_MODELS);
+}
 
 function storageDescription(settings) {
   const { provider, photoProvider } = settings.storage || {};
@@ -34,6 +60,9 @@ export function SystemSettingsPanel() {
   const [loaded, setLoaded] = useState(null);
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState(DEFAULT_GEMINI_MODEL);
+  const [rotationModels, setRotationModels] = useState(DEFAULT_MODEL_IDS);
+  const [presetModels, setPresetModels] = useState(DEFAULT_MODEL_IDS);
+  const [customModel, setCustomModel] = useState('');
   const [mode, setMode] = useState('off');
   const [billing, setBilling] = useState(false);
   const [busy, setBusy] = useState('');
@@ -41,20 +70,85 @@ export function SystemSettingsPanel() {
   const storageMessage = useFibreMessage();
   const geminiMessage = useFibreMessage();
 
+  function applyGeminiSettings(settings) {
+    const nextPrimary = settings.gemini?.model || DEFAULT_GEMINI_MODEL;
+    const savedPool = Array.isArray(settings.gemini?.models) && settings.gemini.models.length
+      ? settings.gemini.models
+      : DEFAULT_MODEL_IDS;
+    const mergedPresets = mergeUnique([
+      ...DEFAULT_MODEL_IDS,
+      ...(Array.isArray(settings.gemini?.presetModels) ? settings.gemini.presetModels : []),
+      ...savedPool,
+      nextPrimary,
+    ]);
+    setLoaded(settings);
+    setModel(nextPrimary);
+    setRotationModels(normalizeRotationModels(savedPool, nextPrimary));
+    setPresetModels(mergedPresets);
+    setMode(settings.gemini?.mode || 'off');
+  }
+
   useEffect(() => {
     let active = true;
     api.get(endpoint)
       .then(({ data: settings }) => {
         if (!active) return;
-        setLoaded(settings);
-        setModel(settings.gemini?.model || DEFAULT_GEMINI_MODEL);
-        setMode(settings.gemini?.mode || 'off');
+        applyGeminiSettings(settings);
       })
       .catch((problem) => {
         if (active) loadMessage.fail(problem);
       });
     return () => { active = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activePrimary = model.trim() || DEFAULT_GEMINI_MODEL;
+  const availableModels = mergeUnique([...presetModels, ...rotationModels, activePrimary]);
+  const selectedPool = normalizeRotationModels(rotationModels, activePrimary);
+
+  function selectPrimaryModel(nextId) {
+    const id = nextId.trim();
+    if (!id) return;
+    setModel(id);
+    setPresetModels((current) => mergeUnique([...current, id]));
+    setRotationModels((current) => normalizeRotationModels(current, id));
+  }
+
+  function toggleRotationModel(id) {
+    if (id === activePrimary) return;
+    setRotationModels((current) => {
+      const normalized = normalizeRotationModels(current, activePrimary);
+      if (normalized.includes(id)) {
+        return normalized.filter((item) => item !== id);
+      }
+      if (normalized.length >= MAX_ROTATION_MODELS) {
+        geminiMessage.fail(new Error(`เลือกรุ่นสลับอัตโนมัติได้สูงสุด ${MAX_ROTATION_MODELS} รุ่น`));
+        return normalized;
+      }
+      geminiMessage.clear();
+      return [...normalized, id];
+    });
+  }
+
+  function addCustomModel() {
+    const candidate = customModel.trim();
+    if (!candidate) return;
+    if (candidate.length > 80 || !MODEL_ID_PATTERN.test(candidate)) {
+      geminiMessage.fail(new Error('ชื่อรุ่นใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข . _ - (สูงสุด 80 ตัวอักษร)'));
+      return;
+    }
+    setPresetModels((current) => mergeUnique([...current, candidate]));
+    setRotationModels((current) => {
+      const normalized = normalizeRotationModels(current, activePrimary);
+      if (normalized.includes(candidate)) return normalized;
+      if (normalized.length >= MAX_ROTATION_MODELS) {
+        geminiMessage.fail(new Error(`เพิ่มชื่อรุ่นได้สูงสุด ${MAX_ROTATION_MODELS} รุ่นในรายการสลับ`));
+        return normalized;
+      }
+      geminiMessage.clear();
+      return [...normalized, candidate];
+    });
+    setCustomModel('');
+  }
 
   async function saveGemini(event, removeKey = false) {
     event?.preventDefault();
@@ -76,16 +170,17 @@ export function SystemSettingsPanel() {
     setBusy('gemini');
     geminiMessage.clear();
     try {
+      const primary = model.trim() || DEFAULT_GEMINI_MODEL;
+      const models = normalizeRotationModels(rotationModels, primary);
       const { data: settings } = await api.post(`${endpoint}/gemini`, {
-        model: model.trim() || DEFAULT_GEMINI_MODEL,
+        model: primary,
+        models,
         mode: removeKey ? 'off' : mode,
         billingConfirmed: billing,
         ...(removeKey ? { removeKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
-      setLoaded(settings);
-      setModel(settings.gemini?.model || DEFAULT_GEMINI_MODEL);
+      applyGeminiSettings(settings);
       setApiKey('');
-      setMode(settings.gemini?.mode || 'off');
       setBilling(false);
       geminiMessage.inform(removeKey ? 'ลบคีย์และปิดการตรวจรูปแล้ว' : 'บันทึกการตั้งค่า Gemini แล้ว');
     } catch (problem) {
@@ -191,7 +286,7 @@ export function SystemSettingsPanel() {
               />
             </label>
             <div className="field">
-              <label htmlFor="gemini-model-input">ชื่อรุ่น Gemini</label>
+              <label htmlFor="gemini-model-input">ชื่อรุ่นหลัก Gemini</label>
               <input
                 id="gemini-model-input"
                 value={model}
@@ -204,24 +299,103 @@ export function SystemSettingsPanel() {
               <div
                 className="admin-date-filters"
                 role="group"
-                aria-label="เลือกรุ่น Gemini ที่แนะนำ"
+                aria-label="เลือกรุ่นหลัก Gemini"
                 style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}
               >
-                {GEMINI_MODEL_PRESETS.map((preset) => {
-                  const active = model.trim() === preset.id;
+                {availableModels.map((id) => {
+                  const active = activePrimary === id;
                   return (
                     <button
-                      key={preset.id}
+                      key={id}
                       type="button"
                       className={`date-pill${active ? ' active' : ''}`}
                       aria-pressed={active}
                       disabled={Boolean(busy)}
-                      onClick={() => setModel(preset.id)}
+                      onClick={() => selectPrimaryModel(id)}
                     >
-                      {preset.label}
+                      {PRESET_LABEL_MAP.get(id) || id}
                     </button>
                   );
                 })}
+              </div>
+            </div>
+            <div className="field">
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span>รุ่นที่เปิดให้สลับอัตโนมัติเมื่อติดโควตา / error ({selectedPool.length}/{MAX_ROTATION_MODELS})</span>
+                <div className="admin-date-filters" style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="date-pill"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      geminiMessage.clear();
+                      setRotationModels(normalizeRotationModels(availableModels, activePrimary));
+                    }}
+                  >
+                    เลือกทุกรุ่น
+                  </button>
+                  <button
+                    type="button"
+                    className="date-pill"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      geminiMessage.clear();
+                      setRotationModels([activePrimary]);
+                    }}
+                  >
+                    ใช้เฉพาะรุ่นหลัก
+                  </button>
+                </div>
+              </div>
+              <div
+                className="admin-date-filters"
+                role="group"
+                aria-label="เลือกรุ่นที่เปิดให้สลับอัตโนมัติ"
+                style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}
+              >
+                {availableModels.map((id) => {
+                  const isPrimary = id === activePrimary;
+                  const included = selectedPool.includes(id);
+                  return (
+                    <button
+                      key={`pool-${id}`}
+                      type="button"
+                      className={`date-pill${included ? ' active' : ''}`}
+                      aria-pressed={included}
+                      disabled={Boolean(busy) || isPrimary}
+                      title={isPrimary ? 'รุ่นหลักจะถูกเลือกไว้เสมอ' : included ? 'คลิกเพื่อนำออกจากรายการสลับ' : 'คลิกเพื่อเพิ่มเข้าสู่รายการสลับ'}
+                      onClick={() => toggleRotationModel(id)}
+                    >
+                      {id}{isPrimary ? ' · หลัก' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                <input
+                  value={customModel}
+                  placeholder="เพิ่มชื่อรุ่นเอง เช่น gemini-2.5-flash-preview"
+                  aria-label="เพิ่มชื่อรุ่น Gemini เอง"
+                  maxLength={80}
+                  disabled={Boolean(busy)}
+                  onChange={(event) => setCustomModel(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      addCustomModel();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={Boolean(busy) || !customModel.trim()}
+                  onClick={addCustomModel}
+                  style={{ whiteSpace: 'nowrap' }}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  เพิ่มรุ่น
+                </button>
               </div>
             </div>
             <label className="field">

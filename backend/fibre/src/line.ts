@@ -29,13 +29,15 @@ export function lineIntent(message: LineText): LineIntent | null {
   return commandIntent(command);
 }
 
-function commandIntent(command: string): LineIntent | null {
+export function commandIntent(command: string): LineIntent | null {
   switch (command.trim().normalize('NFKC')) {
     case '': return 'menu';
     case 'เมนู': return 'menu';
     case 'ปิดงาน':
     case 'ปิดงานใหม่': return 'new';
-    case 'งานของฉัน': return 'jobs';
+    case 'งานของฉัน':
+    case 'ดูงาน':
+    case 'ดูงานทั้งหมด': return 'jobs';
     case 'วิธีใช้งาน': return 'help';
     default: return null;
   }
@@ -43,12 +45,19 @@ function commandIntent(command: string): LineIntent | null {
 
 const technicianActions = {
   new: { label: 'ปิดงาน', query: '', backgroundColor: '#B6EB58', color: '#203412' },
-  jobs: { label: 'งานของฉัน', query: '?view=jobs', backgroundColor: '#E3F1FF', color: '#173E64' },
+  jobs: { label: 'ดูงานทั้งหมด', query: '?view=jobs', backgroundColor: '#E3F1FF', color: '#173E64' },
   help: { label: 'วิธีใช้', query: '?view=help', backgroundColor: '#FFF0CD', color: '#654619' },
 } as const;
 
-function technicianMenu(liffId: string, intent: LineIntent, ticket: string) {
+function directPublicOrigin() {
+  const origin = (process.env.PUBLIC_ORIGIN || process.env.FRONTEND_ORIGIN || '').replace(/\/$/u, '');
+  return origin.startsWith('https://') ? origin : '';
+}
+
+export function technicianMenu(liffId: string, intent: LineIntent, ticket: string) {
   const choices = intent === 'menu' ? Object.values(technicianActions) : [technicianActions[intent]];
+  const publicOrigin = directPublicOrigin();
+  const baseUri = publicOrigin ? publicOrigin + '/liff' : 'https://liff.line.me/' + liffId + '/liff';
   return {
     type: 'flex', altText: 'เมนูปิดงาน • สำหรับคนที่แท็กบอท', contents: {
       type: 'bubble', size: 'kilo',
@@ -65,7 +74,7 @@ function technicianMenu(liffId: string, intent: LineIntent, ticket: string) {
             contents: choices.map(({ label, query, backgroundColor, color }) => ({
               type: 'box', layout: 'vertical', backgroundColor, cornerRadius: '10px',
               paddingAll: '10px',
-              action: { type: 'uri', label, uri: 'https://liff.line.me/' + liffId + '/liff' + query +
+              action: { type: 'uri', label, uri: baseUri + query +
                 (query ? '&' : '?') + 'ticket=' + encodeURIComponent(ticket) },
               contents: [{ type: 'text', text: label, size: 'md', weight: 'bold', align: 'center', color, wrap: true, scaling: true }],
             })),
@@ -211,12 +220,13 @@ export async function lineWebhook(body: string, signature: string | null, groups
     if (!requestAdmin && !intent) continue;
     if (fromGroup && (!group || !LINE_GROUP_ID.test(group) || group !== activeGroup || !LINE_USER_ID.test(source.userId))) continue;
     if (!fromGroup && !requestAdmin && !technician) continue;
-    const id = process.env.LINE_LIFF_ID;
+    const id = process.env.LINE_LIFF_ID ?? '';
     const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-    if (!token || ((fromGroup || requestAdmin) && !id)) throw new PilotError('ยังไม่ได้ตั้งค่า LINE Messaging API', 503);
+    const hasMenuTarget = Boolean(directPublicOrigin() || id);
+    if (!token || (fromGroup && !hasMenuTarget)) throw new PilotError('ยังไม่ได้ตั้งค่า LINE Messaging API', 503);
     const message = requestAdmin
       ? { type: 'text', text: 'ผู้ดูแลระบบสามารถเข้าสู่ระบบได้ที่ https://bonusais.com/login' }
-      : fromGroup && group && id && intent
+      : fromGroup && group && hasMenuTarget && intent
       ? technicianMenu(id, intent, issueTechnicianMenu(source.userId, group))
       : { type: 'text', text: TAG_FIRST_MESSAGE };
     const result = await fetch('https://api.line.me/v2/bot/message/reply', {

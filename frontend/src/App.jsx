@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { lazy, Suspense, useEffect } from 'react';
 import AOS from 'aos';
 import 'aos/dist/aos.css';
@@ -73,6 +73,16 @@ function ProtectedRoute({ children, allowedRoles = [] }) {
 
 function RootRedirect() {
   const { user } = useAuth();
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const liffState = params.get('liff.state');
+  if (liffState) {
+    return liffState.startsWith('/identify') ? <LiffIdentifyPage /> : <LiffCloseoutPage />;
+  }
+  const view = params.get('view') || '';
+  if (params.has('ticket') || ['jobs', 'help', 'menu'].includes(view)) {
+    return <Navigate to={`/liff${location.search}`} replace />;
+  }
   if (!user) return <Navigate to="/login" replace />;
   return <Navigate to="/dashboard" replace />;
 }

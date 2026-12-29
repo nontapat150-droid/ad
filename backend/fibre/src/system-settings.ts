@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { PilotError } from './domain';
-import { DEFAULT_GEMINI_MODEL, geminiConfig, type GeminiSettings } from './gemini';
+import { DEFAULT_GEMINI_MODEL, GEMINI_MODEL_NAME, GEMINI_ROTATION_MODELS, geminiConfig, normalizeGeminiModels, type GeminiSettings } from './gemini';
 import { zcomPhotoBinding } from './zcom-pictures';
 
 export type GoogleDestination = { rootFolderId: string; spreadsheetId: string };
@@ -147,6 +147,11 @@ export function settingsView(
     : (native || resolvedProvider === 'mysql')
       ? (zcomBinding === 'zcom' ? 'zcom' as const : zcomBinding === 'incomplete' ? 'incomplete' as const : resolvedProvider)
       : 'google' as const;
+  const activeModel = gemini?.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const savedModels = normalizeGeminiModels(gemini?.models);
+  const models = savedModels.length
+    ? normalizeGeminiModels([activeModel, ...savedModels])
+    : normalizeGeminiModels([activeModel, ...GEMINI_ROTATION_MODELS]);
   return {
     mode, syntheticPilot,
     storage: {
@@ -161,7 +166,9 @@ export function settingsView(
       productionKeyConfigured: !!gemini?.apiKey,
       enabled,
       mode: gemini?.mode ?? (enabled ? 'demo' : 'off'),
-      model: gemini?.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+      model: activeModel,
+      models,
+      presetModels: [...GEMINI_ROTATION_MODELS],
     },
   };
 }

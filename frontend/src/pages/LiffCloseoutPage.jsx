@@ -263,7 +263,15 @@ function Technician({ demo, displayName }) {
 
   useEffect(() => {
     function syncView() {
-      const requested = new URLSearchParams(window.location.search).get('view');
+      const params = new URLSearchParams(window.location.search);
+      let requested = params.get('view');
+      if (!requested) {
+        const rawState = params.get('liff.state');
+        if (rawState) {
+          const queryPart = rawState.split('?')[1] ?? '';
+          requested = new URLSearchParams(queryPart).get('view');
+        }
+      }
       setView(requested === 'jobs' || requested === 'help' || requested === 'menu' ? requested : 'new');
     }
     syncView();

@@ -10,11 +10,36 @@ export const GEMINI_ROTATION_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
+  'gemini-2.5-pro',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
 ] as const;
-// Omit Gemini 3.x-only thinkingConfig ({ thinkingLevel: 'LOW' }) for 2.x models to avoid HTTP 400.
-const THINKING_LOW_MODELS = new Set<string>();
+export const GEMINI_MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/iu;
+export const MAX_GEMINI_MODELS = 10;
+
+export function supportsThinkingLevelLow(model: string): boolean {
+  return /^gemini-3\./i.test(model);
+}
+
+export function normalizeGeminiModels(models?: string[]): string[] {
+  if (!Array.isArray(models)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of models) {
+    if (typeof raw !== 'string') continue;
+    const name = raw.trim();
+    if (!name || !GEMINI_MODEL_NAME.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= MAX_GEMINI_MODELS) break;
+  }
+  return out;
+}
+
 const rateLimitedUntil = new Map<string, number>();
-export type GeminiSettings = { apiKey?: string | null; model?: string; mode?: 'off' | 'demo' | 'production' };
+export type GeminiSettings = { apiKey?: string | null; model?: string; models?: string[]; mode?: 'off' | 'demo' | 'production' };
 type GeminiEnvironment = Record<string, string | undefined>;
 export type GeminiImage = { slot: number; mime: string; bytes: Buffer };
 export type GeminiInspector = (images: GeminiImage[]) => Promise<GeminiFinding[]>;
@@ -79,12 +104,14 @@ export function geminiConfig(settings?: GeminiSettings, env: GeminiEnvironment =
   const isDemo = (env.FIBRE_MODE ?? 'demo') === 'demo';
   const apiKey = settings?.apiKey === undefined ? env.GEMINI_API_KEY?.trim() : settings.apiKey;
   const model = settings?.model || env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const normalized = normalizeGeminiModels(settings?.models);
+  const models = normalized.length ? normalizeGeminiModels([model, ...normalized]) : undefined;
   if (!apiKey) return null;
   if (settings?.mode === 'off') return null;
   if (settings?.mode === 'production' && (isDemo || env.FIBRE_MODE === 'pilot' || !settings.apiKey)) return null;
   const syntheticPilot = env.FIBRE_MODE === 'pilot' && env.GEMINI_LIVE_PILOT === 'true';
   if (!isDemo && settings?.mode !== 'production' && !syntheticPilot) return null;
-  return { apiKey, model };
+  return { apiKey, model, ...(models ? { models } : {}) };
 }
 
 function sanitizeReason(reason: unknown, apiKey: string): string {
@@ -156,19 +183,23 @@ export async function verifyGeminiKey(apiKey: string, model: string, request: ty
   }
 }
 
-function rotationCandidates(primaryModel: string) {
-  const all = [...new Set([primaryModel, ...GEMINI_ROTATION_MODELS])];
+export function pickRotationOrder(primaryModel: string, customModels?: string[]): string[] {
+  const normalizedCustom = normalizeGeminiModels(customModels);
+  const pool = normalizedCustom.length ? normalizedCustom : [...GEMINI_ROTATION_MODELS];
+  const all = [...new Set([primaryModel, ...pool].map(m => m.trim()).filter(Boolean))];
   const now = Date.now();
   const ready = all.filter(item => (rateLimitedUntil.get(item) ?? 0) <= now);
-  return ready.length ? ready : all;
+  const cooling = all.filter(item => (rateLimitedUntil.get(item) ?? 0) > now);
+  return ready.length ? [...ready, ...cooling] : all;
 }
 
 export async function analyzeGeminiImages(
   apiKey: string, model: string, images: GeminiImage[], request: typeof fetch = fetch,
   timeoutMs = 95_000,
+  customModels?: string[],
 ): Promise<GeminiFinding[]> {
   if (!images.length) return [];
-  if (!/^[a-z0-9][a-z0-9._-]{0,99}$/iu.test(model)) throw new GeminiError('ชื่อรุ่น Gemini ในไฟล์ตั้งค่าไม่ถูกต้อง');
+  if (!GEMINI_MODEL_NAME.test(model)) throw new GeminiError('ชื่อรุ่น Gemini ในไฟล์ตั้งค่าไม่ถูกต้อง');
   if (images.length > 30 || images.reduce((size, image) => size + image.bytes.byteLength, 0) > 10_500_000) {
     throw new GeminiError('รูปหลักฐานมีขนาดรวมเกินกำหนด');
   }
@@ -176,7 +207,7 @@ export async function analyzeGeminiImages(
     { text: 'Image slot ' + image.slot + '.' },
     { inlineData: { mimeType: image.mime, data: image.bytes.toString('base64') } },
   ])];
-  const candidates = rotationCandidates(model);
+  const candidates = pickRotationOrder(model, customModels);
   let lastError: GeminiError | undefined;
   let response: Response | undefined;
   for (const candidate of candidates) {
@@ -189,7 +220,7 @@ export async function analyzeGeminiImages(
         generationConfig: {
           temperature: 0,
           responseMimeType: 'application/json', responseJsonSchema, maxOutputTokens: 8192,
-          ...(THINKING_LOW_MODELS.has(candidate) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+          ...(supportsThinkingLevelLow(candidate) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
         },
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -351,7 +382,7 @@ const { $schema: _colMapDraft, ...columnMapJsonSchema } = z.toJSONSchema(columnM
 });
 
 export async function mapExcelColumnsWithGemini(
-  config: { apiKey: string; model: string },
+  config: { apiKey: string; model: string; models?: string[] },
   sourceColumns: SheetColumnSample[],
 ): Promise<{ mapping: ColumnMapping; notes: string[]; usedAi: boolean }> {
   const fallback = guessExcelColumnMap(sourceColumns);
@@ -370,7 +401,7 @@ export async function mapExcelColumnsWithGemini(
     'Source sheet columns & samples: ' + JSON.stringify(sourceColumns),
   ].join('\n');
 
-  const candidates = rotationCandidates(config.model);
+  const candidates = pickRotationOrder(config.model, config.models);
   for (const candidate of candidates) {
     const response = await fetch(
       `${geminiApiBaseUrl()}/v1beta/models/${encodeURIComponent(candidate)}:generateContent`,
@@ -384,7 +415,7 @@ export async function mapExcelColumnsWithGemini(
             temperature: 0,
             responseMimeType: 'application/json',
             responseJsonSchema: columnMapJsonSchema,
-            ...(THINKING_LOW_MODELS.has(candidate) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+            ...(supportsThinkingLevelLow(candidate) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
           },
         }),
       },

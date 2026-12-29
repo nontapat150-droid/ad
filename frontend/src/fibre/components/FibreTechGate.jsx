@@ -1,7 +1,7 @@
 import { LoaderCircle, RadioTower, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { TAG_FIRST_MESSAGE } from '../lib/domain';
-import { lineToken, techApi, techPost } from '../lib/fibreTechApi';
+import { techApi, techPost } from '../lib/fibreTechApi';
 import { Messages } from './Messages';
 
 export function FibreTechHeader({ actor, mode }) {
@@ -21,10 +21,36 @@ export function FibreTechHeader({ actor, mode }) {
   );
 }
 
+const VALID_TECH_VIEWS = new Set(['jobs', 'help', 'menu']);
+
+function parseEntryParams(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  const rawState = params.get('liff.state') || '';
+  let stateParams = new URLSearchParams();
+  if (rawState) {
+    const queryPart = rawState.split('?')[1] ?? '';
+    stateParams = new URLSearchParams(queryPart);
+  }
+  const ticket = params.get('ticket') || stateParams.get('ticket') || '';
+  const view = params.get('view') || stateParams.get('view') || '';
+  return {
+    ticket,
+    view: VALID_TECH_VIEWS.has(view) ? view : '',
+    hasLiffState: Boolean(rawState),
+  };
+}
+
+function cleanTechUrl(view) {
+  const params = new URLSearchParams();
+  if (view) params.set('view', view);
+  const query = params.toString();
+  window.history.replaceState(null, '', `/liff${query ? `?${query}` : ''}`);
+}
+
 /**
- * Silent LINE LIFF authentication gate for technician routes (/liff).
- * Uses only /api/fibre/session + fibre_pilot HttpOnly cookie — no password form,
- * no BO/ad admin tokens, and no redirect to /login.
+ * Direct-entry authentication gate for technician routes (/liff).
+ * Exchanges signed LINE bot tickets via POST /api/fibre/session (or reuses an
+ * existing fibre_pilot HttpOnly cookie) — zero /login redirect, zero OAuth prompt.
  */
 export function FibreTechGate({ children }) {
   const [session, setSession] = useState(null);
@@ -37,24 +63,35 @@ export function FibreTechGate({ children }) {
       try {
         const next = await techApi('/session');
         if (!alive) return;
-        const params = new URLSearchParams(window.location.search);
         if (next.mode === 'live') {
+          const { ticket, view, hasLiffState } = parseEntryParams(window.location.search);
+          if (ticket && ticket.length <= 512) {
+            try {
+              const response = await techPost('/session', { ticket });
+              if (!alive) return;
+              cleanTechUrl(view);
+              setSession({ ...next, actor: response.actor });
+              return;
+            } catch (ticketError) {
+              if (!alive) return;
+              if (next.actor?.role === 'tech') {
+                cleanTechUrl(view);
+                setSession(next);
+                return;
+              }
+              setSession({ ...next, actor: null });
+              throw ticketError;
+            }
+          }
+          if (next.actor?.role === 'tech') {
+            if (hasLiffState) cleanTechUrl(view);
+            setSession(next);
+            return;
+          }
           setSession({ ...next, actor: null });
-          const ticket = params.get('ticket');
-          if (!ticket && !params.has('liff.state')) {
-            throw new Error(TAG_FIRST_MESSAGE);
-          }
-          const idToken = await lineToken(next.liffId, true);
-          if (!idToken || !alive) return;
-          const refreshedTicket = new URLSearchParams(window.location.search).get('ticket');
-          if (!refreshedTicket || refreshedTicket.length > 128) {
-            throw new Error(TAG_FIRST_MESSAGE);
-          }
-          const response = await techPost('/session', { idToken, ticket: refreshedTicket });
-          if (alive) setSession({ ...next, actor: response.actor });
-        } else {
-          setSession(next);
+          throw new Error(TAG_FIRST_MESSAGE);
         }
+        setSession(next);
       } catch (problem) {
         if (alive) setError(problem instanceof Error ? problem.message : 'เปิดระบบไม่สำเร็จ');
       } finally {

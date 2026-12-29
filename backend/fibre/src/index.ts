@@ -22,16 +22,18 @@ import {
 import {
   analyzeGeminiImages,
   GEMINI_FALLBACK_TEST_MODEL,
+  GEMINI_MODEL_NAME,
   GeminiError,
   geminiConfig,
   guessExcelColumnMap,
   mapExcelColumnsWithGemini,
+  normalizeGeminiModels,
   verifyGeminiKey,
 } from './gemini';
-import { checkTechnicianMenu } from './line-access';
+import { checkTechnicianMenu, verifyTechnicianTicket } from './line-access';
 import { closeoutGroup, lineCloseoutCard, pushLineMessage } from './line-closeout';
 import { emptyLineGroups, LINE_GROUP_ID, selectLineGroup, type LineGroupSettings, type LineGroups } from './line-groups';
-import { allowedLineActor, lineGroupMemberName, lineGroupSummary, lineWebhook, verifyLineId } from './line';
+import { allowedLineActor, lineGroupMemberName, lineGroupSummary, lineUserProfileName, lineWebhook, verifyLineId } from './line';
 import { createMysqlFibreStorage, ensureFibreMysqlSchema } from './mysql-storage';
 import { bangkokPeriod, monthlyTitle, yearlyTitle } from './period';
 import { Pilot, publicJob, shouldAnalyzeGemini, type Actor } from './pilot';
@@ -55,7 +57,8 @@ const draftInputSchema = z.object({
 });
 const categorySchema = z.enum(EVIDENCE_TYPES.map(([value]) => value) as [string, ...string[]]);
 const geminiSettingsSchema = z.object({
-  model: z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/iu),
+  model: z.string().trim().regex(GEMINI_MODEL_NAME),
+  models: z.array(z.string().trim().regex(GEMINI_MODEL_NAME).max(80)).max(10).optional(),
   mode: z.enum(['off', 'demo', 'production']),
   apiKey: z.string().trim().regex(/^\S{8,512}$/u).optional(),
   removeKey: z.boolean().optional(),
@@ -194,7 +197,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
             await target.analyzeEvidence(
               id,
               config.model,
-              (images) => analyzeGeminiImages(config.apiKey, config.model, images),
+              (images) => analyzeGeminiImages(config.apiKey, config.model, images, fetch, 95_000, config.models),
               retry,
             );
           }
@@ -255,14 +258,28 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
       if (values.mode !== 'off' && !nextEffective) {
         throw new PilotError('ใส่คีย์ Gemini ก่อนเปิดตรวจรูป');
       }
-      return { ...previous, gemini: { apiKey, model: values.model, mode: values.mode } };
+      const nextModels = values.models !== undefined
+        ? normalizeGeminiModels([values.model, ...values.models])
+        : prevOld?.models
+          ? normalizeGeminiModels([values.model, ...prevOld.models])
+          : undefined;
+      return {
+        ...previous,
+        gemini: {
+          apiKey,
+          model: values.model,
+          ...(nextModels ? { models: nextModels } : {}),
+          mode: values.mode,
+        },
+      };
     });
     return settingsView(updated, null, isDemo() ? 'demo' : 'live', false, isDemo() ? 'local' : 'mysql');
   }
 
   // ── Session (Tech LIFF / Demo) ─────────────────────────────────────────────
   router.get('/session', asyncRoute(async (req, res) => {
-    const techActor = readTechActor(req);
+    const activeGroup = await activeLineGroup() ?? null;
+    const techActor = readTechActor(req, activeGroup);
     sendJson(res, {
       mode: isDemo() ? 'demo' : 'live',
       actor: techActor,
@@ -297,15 +314,38 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
       return sendJson(res, { actor });
     }
     const { idToken, ticket } = z.object({
-      idToken: z.string().max(8_000).min(1),
-      ticket: z.string().max(128).optional(),
-    }).parse(req.body);
+      idToken: z.string().max(8_000).min(1).optional(),
+      ticket: z.string().max(512).min(1).optional(),
+    }).parse(req.body ?? {});
     const activeGroup = await activeLineGroup();
+
+    // Fast passwordless / OAuth-less path: self-verifying v2 ticket from LINE Bot Flex card
+    if (ticket) {
+      const verified = verifyTechnicianTicket(ticket, activeGroup);
+      if (verified) {
+        let displayName: string | undefined;
+        if (idToken) {
+          const identity = await verifyLineId(idToken);
+          if (identity.id !== verified.userId) {
+            throw new PilotError(TAG_FIRST_MESSAGE, 403);
+          }
+          displayName = identity.displayName;
+        }
+        displayName = displayName ?? await lineUserProfileName(verified.userId, verified.groupId);
+        const actor: Actor = { id: verified.userId, role: 'tech', ...(displayName ? { displayName } : {}) };
+        setTechSession(res, actor, verified.groupId);
+        return sendJson(res, { actor });
+      }
+      if (!idToken) throw new PilotError(TAG_FIRST_MESSAGE, 403);
+    }
+
+    if (!idToken) throw new PilotError(TAG_FIRST_MESSAGE, 403);
+
+    // Legacy fallback: LINE LIFF idToken + v1 ticket (or LINE_TECH_IDS allowlist)
     const identity = await verifyLineId(idToken);
     const { id } = identity;
 
     if (!ticket) {
-      // Allow whitelisted LINE_TECH_IDS fallback only if no ticket is supplied
       const techFallback = allowedLineActor(id, 'tech');
       if (!techFallback) throw new PilotError(TAG_FIRST_MESSAGE, 403);
     } else if (!activeGroup || !checkTechnicianMenu(ticket, id, activeGroup)) {
