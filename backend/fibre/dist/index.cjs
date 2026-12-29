@@ -41912,16 +41912,20 @@ function receivingBatches(data, originalId) {
 }
 var reviewColumnIndex = new Map(HEADERS.map((_, index) => [columnName(index + 1), index]));
 var binaryColumnIndices = REVIEW_FIELDS.filter((field) => field.type === "binary").map((field) => reviewColumnIndex.get(field.column));
+function isExcelOne(value) {
+  if (value === 1 || value === true) return true;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed === "1" || trimmed === "1.0";
+  }
+  return false;
+}
 function isRowClosedInExcel(row) {
-  return binaryColumnIndices.some((index) => {
-    const value = row.cells[index];
-    return value === 1 || typeof value === "string" && value.trim() === "1";
-  });
+  return binaryColumnIndices.some((index) => isExcelOne(row.cells[index]));
 }
 function isRowLateInExcel(row) {
   if (!row) return false;
-  const value = row.cells[22];
-  return value === 1 || typeof value === "string" && value.trim() === "1";
+  return isExcelOne(row.cells[22]);
 }
 function isJobLate(job, row, reviewValues) {
   if (job.state === "pending_match" || job.state === "draft") return false;
