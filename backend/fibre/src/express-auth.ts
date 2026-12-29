@@ -179,7 +179,9 @@ export function checkOrigin(req: Request) {
   }
   const allowed = (process.env.PUBLIC_ORIGIN || process.env.FRONTEND_ORIGIN || '').replace(/\/$/u, '');
   const origin = req.headers.origin;
-  if (!allowed.startsWith('https://') || origin !== allowed) {
+  const referer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+  const sameOriginReferer = allowed.startsWith('https://') && (referer === allowed || referer.startsWith(allowed + '/'));
+  if (!allowed.startsWith('https://') || (origin ? origin !== allowed : !sameOriginReferer)) {
     throw new PilotError('คำขอมาจากคนละเว็บไซต์ กรุณาเปิดเว็บจาก LINE อีกครั้ง', 403);
   }
 }

@@ -38972,7 +38972,9 @@ function checkOrigin(req) {
   }
   const allowed = (process.env.PUBLIC_ORIGIN || process.env.FRONTEND_ORIGIN || "").replace(/\/$/u, "");
   const origin = req.headers.origin;
-  if (!allowed.startsWith("https://") || origin !== allowed) {
+  const referer = typeof req.headers.referer === "string" ? req.headers.referer : "";
+  const sameOriginReferer = allowed.startsWith("https://") && (referer === allowed || referer.startsWith(allowed + "/"));
+  if (!allowed.startsWith("https://") || (origin ? origin !== allowed : !sameOriginReferer)) {
     throw new PilotError("\u0E04\u0E33\u0E02\u0E2D\u0E21\u0E32\u0E08\u0E32\u0E01\u0E04\u0E19\u0E25\u0E30\u0E40\u0E27\u0E47\u0E1A\u0E44\u0E0B\u0E15\u0E4C \u0E01\u0E23\u0E38\u0E13\u0E32\u0E40\u0E1B\u0E34\u0E14\u0E40\u0E27\u0E47\u0E1A\u0E08\u0E32\u0E01 LINE \u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07", 403);
   }
 }
