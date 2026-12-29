@@ -510,7 +510,13 @@ export class Pilot {
     return this.services.registry.read(data => {
       const readyBatches = data.batches.filter(batch => batch.ready);
       const readyBatchIds = new Set(readyBatches.map(batch => batch.id));
-      const closedRowIds = new Set(data.jobs.filter(job => job.state !== 'draft' && job.rowId).map(job => job.rowId!));
+      const submittedJobs = data.jobs.filter(job => job.state !== 'draft');
+      const closedRowIds = new Set(submittedJobs.filter(job => job.rowId).map(job => job.rowId!));
+      const orderNoCounts = new Map<string, number>();
+      for (const job of submittedJobs) {
+        const key = String(job.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+        if (key) orderNoCounts.set(key, (orderNoCounts.get(key) ?? 0) + 1);
+      }
       const toExcelListing = (row: BatchRow): UnclosedRow => ({
         id: row.id,
         batchId: row.batchId,
@@ -531,12 +537,14 @@ export class Pilot {
           const { sourceId: _sourceId, ...display } = batch;
           return { ...display, period: batchPeriod(batch, data) };
         }),
-        jobs: data.jobs.filter(job => job.state !== 'draft').map(job => {
+        jobs: submittedJobs.map(job => {
           const matchedRow = data.rows.find(row => row.id === job.rowId);
+          const orderNoKey = String(job.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
           return {
             id: job.id, batchId: job.batchId, state: job.state, reason: job.reason,
             status: deriveJobStatus(job, job.gemini), statusReason: job.statusReason ?? null,
             needsReview: currentAiReview(job)?.needsReview ?? false,
+            duplicateOrderNo: orderNoKey ? (orderNoCounts.get(orderNoKey) ?? 0) > 1 : false,
             ownerName: job.ownerName,
             late: isJobLate(job, matchedRow, reviewsByJob.get(job.id)),
             techTeam: String(matchedRow?.cells[23] ?? '').trim(),
@@ -567,8 +575,69 @@ export class Pilot {
       const gemini = currentAiReview(job);
       const review = data.reviews.find(item => item.jobId === id);
       const batch = row ? data.batches.find(item => item.id === row.batchId) : undefined;
+      const orderNoKey = String(job.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+      const nonKey = normalizeNonCode(job.fields.accessNumber) || String(job.fields.accessNumber ?? '').trim().replace(/\s+/gu, '');
+      const duplicateOrderJobs = orderNoKey
+        ? data.jobs
+            .filter(other => other.id !== id && other.state !== 'draft' &&
+              String(other.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase() === orderNoKey)
+            .map(other => ({
+              id: other.id,
+              orderNo: other.fields.orderNo,
+              accessNumber: other.fields.accessNumber,
+              ownerName: other.ownerName,
+              submittedAt: other.submittedAt,
+              state: other.state,
+            }))
+        : [];
+      const sameNonCount = nonKey
+        ? data.jobs.filter(other => {
+            if (other.id === id || other.state === 'draft') return false;
+            const otherNon = normalizeNonCode(other.fields.accessNumber) || String(other.fields.accessNumber ?? '').trim().replace(/\s+/gu, '');
+            if (otherNon !== nonKey) return false;
+            const otherOrder = String(other.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+            return !orderNoKey || otherOrder !== orderNoKey;
+          }).length
+        : 0;
       return { job: publicJob(job), row, headers: batch?.headers, candidates, review, late: isJobLate(job, row, review?.values),
-        automaticReview: automaticReview(job, row), gemini, nonCodes: jobNonCodes(job, gemini) };
+        automaticReview: automaticReview(job, row), gemini, nonCodes: jobNonCodes(job, gemini), duplicateOrderJobs, sameNonCount };
+    });
+  }
+
+  checkDuplicate(input: { excludeId?: string; orderNo?: string; accessNumber?: string }) {
+    const orderNoKey = String(input.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+    const nonKey = normalizeNonCode(input.accessNumber) || String(input.accessNumber ?? '').trim().replace(/\s+/gu, '');
+    if (!orderNoKey && !nonKey) {
+      return { duplicateOrder: null, sameNonCount: 0, sameNonOrders: [] as string[] };
+    }
+    return this.services.registry.read(data => {
+      const others = data.jobs.filter(other => other.id !== input.excludeId && other.state !== 'draft');
+      const dupMatch = orderNoKey
+        ? others.find(other => String(other.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase() === orderNoKey)
+        : undefined;
+      const sameNonMatches = nonKey
+        ? others.filter(other => {
+            const otherNon = normalizeNonCode(other.fields.accessNumber) || String(other.fields.accessNumber ?? '').trim().replace(/\s+/gu, '');
+            if (otherNon !== nonKey) return false;
+            const otherOrder = String(other.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+            return !orderNoKey || otherOrder !== orderNoKey;
+          })
+        : [];
+      const sameNonOrders = [...new Set(sameNonMatches.map(item => String(item.fields.orderNo ?? '').trim()).filter(Boolean))].slice(0, 5);
+      return {
+        duplicateOrder: dupMatch
+          ? {
+              id: dupMatch.id,
+              orderNo: dupMatch.fields.orderNo,
+              accessNumber: dupMatch.fields.accessNumber,
+              ownerName: dupMatch.ownerName,
+              submittedAt: dupMatch.submittedAt,
+              state: dupMatch.state,
+            }
+          : null,
+        sameNonCount: sameNonMatches.length,
+        sameNonOrders,
+      };
     });
   }
 
@@ -858,20 +927,22 @@ export class Pilot {
           job.manualValues = undefined;
         }
       }
-      if (job.photoOnly && job.fields.accessNumber) {
-        const sameNon = data.jobs.filter(other =>
-          other.id !== id && other.state !== 'draft' && other.fields.accessNumber === job.fields.accessNumber);
-        if (sameNon.length) {
-          const sameOrder = job.fields.orderNo
-            ? sameNon.find(other => other.fields.orderNo === job.fields.orderNo)
-            : undefined;
-          if (sameOrder) {
-            data.jobs = data.jobs.filter(item => item.id !== id);
-            data.reviews = data.reviews.filter(item => item.jobId !== id);
-            return Object.assign(job, { duplicateDeleted: true as const });
-          }
-          // Order No. is different: check OrderType against the first matching NON job;
-          // if different, treat as a separate job and continue matching.
+      // Business rule: เลข NON (accessNumber) CAN legitimately repeat across different orders,
+      // but Order No. (orderNo) must NEVER be duplicated across submitted jobs.
+      const orderNoKey = String(job.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase();
+      if (orderNoKey) {
+        const sameOrder = data.jobs.find(other =>
+          other.id !== id && other.state !== 'draft' &&
+          String(other.fields.orderNo ?? '').trim().replace(/\s+/gu, '').toUpperCase() === orderNoKey);
+        if (sameOrder) {
+          const who = sameOrder.ownerName ? ` โดย ${sameOrder.ownerName}` : '';
+          const when = sameOrder.submittedAt
+            ? ` เมื่อ ${new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'Asia/Bangkok' }).format(new Date(sameOrder.submittedAt))}`
+            : '';
+          throw new PilotError(
+            `พบงานซ้ำ! เลข Order No. "${job.fields.orderNo}" ถูกปิดงานไปแล้ว${who}${when} (เลข NON ซ้ำได้ แต่เลข Order No. ห้ามซ้ำ กรุณาตรวจสอบหรือลบงานที่ค้างนี้)`,
+            409,
+          );
         }
       }
       const incomplete = uploadFailed || job.evidence.some(item => item.state === 'reserved');

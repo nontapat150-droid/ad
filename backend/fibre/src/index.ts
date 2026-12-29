@@ -410,6 +410,15 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
     sendJson(res, { photoOnly: !!(await currentGemini()) });
   }));
 
+  router.get('/tech/check-duplicate', asyncRoute(async (req, res) => {
+    requireTechActor(req, await activeLineGroup() ?? null);
+    const excludeIdRaw = String(req.query.excludeId ?? '').trim();
+    const excludeId = excludeIdRaw ? uid.parse(excludeIdRaw) : undefined;
+    const orderNo = z.string().trim().max(80).parse(String(req.query.orderNo ?? ''));
+    const accessNumber = z.string().trim().max(80).parse(String(req.query.accessNumber ?? ''));
+    sendJson(res, await getPilot().checkDuplicate({ excludeId, orderNo, accessNumber }));
+  }));
+
   router.post('/tech/photo-draft', asyncRoute(async (req, res) => {
     checkOrigin(req);
     const actor = requireTechActor(req, await activeLineGroup() ?? null);

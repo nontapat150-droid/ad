@@ -42054,7 +42054,13 @@ var Pilot = class {
     return this.services.registry.read((data) => {
       const readyBatches = data.batches.filter((batch) => batch.ready);
       const readyBatchIds = new Set(readyBatches.map((batch) => batch.id));
-      const closedRowIds = new Set(data.jobs.filter((job) => job.state !== "draft" && job.rowId).map((job) => job.rowId));
+      const submittedJobs = data.jobs.filter((job) => job.state !== "draft");
+      const closedRowIds = new Set(submittedJobs.filter((job) => job.rowId).map((job) => job.rowId));
+      const orderNoCounts = /* @__PURE__ */ new Map();
+      for (const job of submittedJobs) {
+        const key = String(job.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+        if (key) orderNoCounts.set(key, (orderNoCounts.get(key) ?? 0) + 1);
+      }
       const toExcelListing = (row) => ({
         id: row.id,
         batchId: row.batchId,
@@ -42075,8 +42081,9 @@ var Pilot = class {
           const { sourceId: _sourceId, ...display } = batch;
           return { ...display, period: batchPeriod(batch, data) };
         }),
-        jobs: data.jobs.filter((job) => job.state !== "draft").map((job) => {
+        jobs: submittedJobs.map((job) => {
           const matchedRow = data.rows.find((row) => row.id === job.rowId);
+          const orderNoKey = String(job.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
           return {
             id: job.id,
             batchId: job.batchId,
@@ -42085,6 +42092,7 @@ var Pilot = class {
             status: deriveJobStatus(job, job.gemini),
             statusReason: job.statusReason ?? null,
             needsReview: currentAiReview(job)?.needsReview ?? false,
+            duplicateOrderNo: orderNoKey ? (orderNoCounts.get(orderNoKey) ?? 0) > 1 : false,
             ownerName: job.ownerName,
             late: isJobLate(job, matchedRow, reviewsByJob.get(job.id)),
             techTeam: String(matchedRow?.cells[23] ?? "").trim(),
@@ -42116,6 +42124,23 @@ var Pilot = class {
       const gemini = currentAiReview(job);
       const review = data.reviews.find((item) => item.jobId === id);
       const batch = row ? data.batches.find((item) => item.id === row.batchId) : void 0;
+      const orderNoKey = String(job.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+      const nonKey = normalizeNonCode(job.fields.accessNumber) || String(job.fields.accessNumber ?? "").trim().replace(/\s+/gu, "");
+      const duplicateOrderJobs = orderNoKey ? data.jobs.filter((other) => other.id !== id && other.state !== "draft" && String(other.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase() === orderNoKey).map((other) => ({
+        id: other.id,
+        orderNo: other.fields.orderNo,
+        accessNumber: other.fields.accessNumber,
+        ownerName: other.ownerName,
+        submittedAt: other.submittedAt,
+        state: other.state
+      })) : [];
+      const sameNonCount = nonKey ? data.jobs.filter((other) => {
+        if (other.id === id || other.state === "draft") return false;
+        const otherNon = normalizeNonCode(other.fields.accessNumber) || String(other.fields.accessNumber ?? "").trim().replace(/\s+/gu, "");
+        if (otherNon !== nonKey) return false;
+        const otherOrder = String(other.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+        return !orderNoKey || otherOrder !== orderNoKey;
+      }).length : 0;
       return {
         job: publicJob(job),
         row,
@@ -42125,7 +42150,39 @@ var Pilot = class {
         late: isJobLate(job, row, review?.values),
         automaticReview: automaticReview(job, row),
         gemini,
-        nonCodes: jobNonCodes(job, gemini)
+        nonCodes: jobNonCodes(job, gemini),
+        duplicateOrderJobs,
+        sameNonCount
+      };
+    });
+  }
+  checkDuplicate(input2) {
+    const orderNoKey = String(input2.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+    const nonKey = normalizeNonCode(input2.accessNumber) || String(input2.accessNumber ?? "").trim().replace(/\s+/gu, "");
+    if (!orderNoKey && !nonKey) {
+      return { duplicateOrder: null, sameNonCount: 0, sameNonOrders: [] };
+    }
+    return this.services.registry.read((data) => {
+      const others = data.jobs.filter((other) => other.id !== input2.excludeId && other.state !== "draft");
+      const dupMatch = orderNoKey ? others.find((other) => String(other.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase() === orderNoKey) : void 0;
+      const sameNonMatches = nonKey ? others.filter((other) => {
+        const otherNon = normalizeNonCode(other.fields.accessNumber) || String(other.fields.accessNumber ?? "").trim().replace(/\s+/gu, "");
+        if (otherNon !== nonKey) return false;
+        const otherOrder = String(other.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+        return !orderNoKey || otherOrder !== orderNoKey;
+      }) : [];
+      const sameNonOrders = [...new Set(sameNonMatches.map((item) => String(item.fields.orderNo ?? "").trim()).filter(Boolean))].slice(0, 5);
+      return {
+        duplicateOrder: dupMatch ? {
+          id: dupMatch.id,
+          orderNo: dupMatch.fields.orderNo,
+          accessNumber: dupMatch.fields.accessNumber,
+          ownerName: dupMatch.ownerName,
+          submittedAt: dupMatch.submittedAt,
+          state: dupMatch.state
+        } : null,
+        sameNonCount: sameNonMatches.length,
+        sameNonOrders
       };
     });
   }
@@ -42426,15 +42483,16 @@ var Pilot = class {
           job.manualValues = void 0;
         }
       }
-      if (job.photoOnly && job.fields.accessNumber) {
-        const sameNon = data.jobs.filter((other) => other.id !== id && other.state !== "draft" && other.fields.accessNumber === job.fields.accessNumber);
-        if (sameNon.length) {
-          const sameOrder = job.fields.orderNo ? sameNon.find((other) => other.fields.orderNo === job.fields.orderNo) : void 0;
-          if (sameOrder) {
-            data.jobs = data.jobs.filter((item) => item.id !== id);
-            data.reviews = data.reviews.filter((item) => item.jobId !== id);
-            return Object.assign(job, { duplicateDeleted: true });
-          }
+      const orderNoKey = String(job.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase();
+      if (orderNoKey) {
+        const sameOrder = data.jobs.find((other) => other.id !== id && other.state !== "draft" && String(other.fields.orderNo ?? "").trim().replace(/\s+/gu, "").toUpperCase() === orderNoKey);
+        if (sameOrder) {
+          const who = sameOrder.ownerName ? ` \u0E42\u0E14\u0E22 ${sameOrder.ownerName}` : "";
+          const when = sameOrder.submittedAt ? ` \u0E40\u0E21\u0E37\u0E48\u0E2D ${new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeZone: "Asia/Bangkok" }).format(new Date(sameOrder.submittedAt))}` : "";
+          throw new PilotError(
+            `\u0E1E\u0E1A\u0E07\u0E32\u0E19\u0E0B\u0E49\u0E33! \u0E40\u0E25\u0E02 Order No. "${job.fields.orderNo}" \u0E16\u0E39\u0E01\u0E1B\u0E34\u0E14\u0E07\u0E32\u0E19\u0E44\u0E1B\u0E41\u0E25\u0E49\u0E27${who}${when} (\u0E40\u0E25\u0E02 NON \u0E0B\u0E49\u0E33\u0E44\u0E14\u0E49 \u0E41\u0E15\u0E48\u0E40\u0E25\u0E02 Order No. \u0E2B\u0E49\u0E32\u0E21\u0E0B\u0E49\u0E33 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E2B\u0E23\u0E37\u0E2D\u0E25\u0E1A\u0E07\u0E32\u0E19\u0E17\u0E35\u0E48\u0E04\u0E49\u0E32\u0E07\u0E19\u0E35\u0E49)`,
+            409
+          );
         }
       }
       const incomplete = uploadFailed || job.evidence.some((item) => item.state === "reserved");
@@ -43204,6 +43262,14 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
   router.get("/tech/closeout-mode", asyncRoute(async (req, res) => {
     requireTechActor(req, await activeLineGroup() ?? null);
     sendJson(res, { photoOnly: !!await currentGemini() });
+  }));
+  router.get("/tech/check-duplicate", asyncRoute(async (req, res) => {
+    requireTechActor(req, await activeLineGroup() ?? null);
+    const excludeIdRaw = String(req.query.excludeId ?? "").trim();
+    const excludeId = excludeIdRaw ? uid.parse(excludeIdRaw) : void 0;
+    const orderNo = external_exports.string().trim().max(80).parse(String(req.query.orderNo ?? ""));
+    const accessNumber = external_exports.string().trim().max(80).parse(String(req.query.accessNumber ?? ""));
+    sendJson(res, await getPilot().checkDuplicate({ excludeId, orderNo, accessNumber }));
   }));
   router.post("/tech/photo-draft", asyncRoute(async (req, res) => {
     checkOrigin(req);

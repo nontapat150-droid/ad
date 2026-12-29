@@ -775,10 +775,11 @@ export default function FibreAdminPage() {
   ])).sort((a, b) => a.localeCompare(b, 'th'));
 
   const jobStatusLabel = (item) => {
-    if (item.state === 'pending_match') return 'ไม่พบงานในระบบ';
-    if (item.state === 'reviewed') return item.late ? 'ตรวจแล้ว (ล่าช้า)' : 'ตรวจแล้ว';
-    if (item.needsReview) return item.late ? 'รอตรวจ · AI เตือน (ล่าช้า)' : 'รอตรวจ · AI เตือน';
-    return item.late ? 'รอตรวจ (ล่าช้า)' : 'รอตรวจ';
+    const dupSuffix = item.duplicateOrderNo ? ' · Order ซ้ำ!' : '';
+    if (item.state === 'pending_match') return 'ไม่พบงานในระบบ' + dupSuffix;
+    if (item.state === 'reviewed') return (item.late ? 'ตรวจแล้ว (ล่าช้า)' : 'ตรวจแล้ว') + dupSuffix;
+    if (item.needsReview) return (item.late ? 'รอตรวจ · AI เตือน (ล่าช้า)' : 'รอตรวจ · AI เตือน') + dupSuffix;
+    return (item.late ? 'รอตรวจ (ล่าช้า)' : 'รอตรวจ') + dupSuffix;
   };
 
   const waitingReviewJobs = matchedJobs.filter((item) => item.state === 'submitted');
@@ -1819,6 +1820,19 @@ export default function FibreAdminPage() {
                       </div>
                     </div>
 
+                    {detail.duplicateOrderJobs?.length > 0 && (
+                      <div className="banner error" role="alert">
+                        <strong>พบงานซ้ำ! เลข Order No. {detail.job.fields?.orderNo} มีซ้ำในระบบ {detail.duplicateOrderJobs.length} รายการอื่น</strong>
+                        {' '}— เลข NON ซ้ำได้ แต่เลข Order No. ห้ามซ้ำ กรุณาตรวจสอบและลบรายการที่ซ้ำ (
+                        {detail.duplicateOrderJobs.map((dup) => `${dup.ownerName || 'ไม่ระบุชื่อ'}${dup.submittedAt ? ` ${formatDate(dup.submittedAt)}` : ''}`).join(', ')}
+                        )
+                      </div>
+                    )}
+                    {!detail.duplicateOrderJobs?.length && detail.sameNonCount > 0 && (
+                      <div className="banner notice" role="status">
+                        เลข NON {detail.job.fields?.accessNumber} มีประวัติปิดงานอื่นอีก {detail.sameNonCount} รายการ (Order No. คนละเลข)
+                      </div>
+                    )}
                     {detail.job.state === 'pending_match' && (
                       <section className="panel match-panel" aria-label="จับคู่แถว Excel">
                         <div className="section-heading">

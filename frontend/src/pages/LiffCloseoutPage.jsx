@@ -7,7 +7,7 @@ import { Messages } from '../fibre/components/Messages';
 import { TechnicianHistory } from '../fibre/components/TechnicianHistory';
 import { GEMINI_LABELS } from '../fibre/lib/ai-review';
 import { IMAGE_BYTES, MATCH_LABELS, NOTE_FIELDS, normalizeNonCode } from '../fibre/lib/domain';
-import { fibreMediaUrl, techApi, techPost, useFibreMessage } from '../fibre/lib/fibreTechApi';
+import { fibreMediaUrl, formatDate, techApi, techPost, useFibreMessage } from '../fibre/lib/fibreTechApi';
 import { deriveJobStatus, JOB_STATUS_LABELS } from '../fibre/lib/job-state';
 import { noteLabel } from '../fibre/lib/labels';
 
@@ -226,6 +226,7 @@ function Technician({ demo, displayName }) {
   const [reading, setReading] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [geminiReady, setGeminiReady] = useState(null);
+  const [dupState, setDupState] = useState({ key: '', duplicateOrder: null, sameNonCount: 0, sameNonOrders: [] });
   const ackRef = useRef(null);
   const queuedRef = useRef([]);
   const unmountedRef = useRef(false);
@@ -249,6 +250,40 @@ function Technician({ demo, displayName }) {
   const photoFlow = !job || job.photoOnly === true;
   const uploading = queued.some((item) => item.state === 'uploading');
   const editable = !job || job.state === 'draft' || job.state === 'pending_match';
+  const effectiveOrderNo = String(
+    (manual.orderNo || report?.photoData?.fields?.orderNo || job?.fields?.orderNo || ''),
+  ).trim().replace(/\s+/gu, '');
+  const effectiveNon = String(
+    (manual.accessNumber || report?.photoData?.fields?.accessNumber || job?.fields?.accessNumber || ''),
+  ).trim().replace(/\s+/gu, '');
+
+  const dupKey = job?.state === 'draft' && (effectiveOrderNo || effectiveNon)
+    ? `${job.id}|${effectiveOrderNo}|${effectiveNon}`
+    : '';
+  const dupCheck = dupKey && dupState.key === dupKey
+    ? dupState
+    : { duplicateOrder: null, sameNonCount: 0, sameNonOrders: [] };
+
+  useEffect(() => {
+    if (!dupKey || !job) return undefined;
+    let alive = true;
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({
+        excludeId: job.id,
+        ...(effectiveOrderNo ? { orderNo: effectiveOrderNo } : {}),
+        ...(effectiveNon ? { accessNumber: effectiveNon } : {}),
+      });
+      techApi(`/tech/check-duplicate?${params}`)
+        .then((res) => {
+          if (alive && res) setDupState({ key: dupKey, ...res });
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [dupKey, job, effectiveOrderNo, effectiveNon]);
 
   useEffect(() => {
     if (demo) return undefined;
@@ -993,6 +1028,23 @@ function Technician({ demo, displayName }) {
                 </div>
               </div>
               <PhotoResult report={report} job={job} manual={manual} editable={job.state === 'draft'} onManualChange={editManual} />
+              {job.state === 'draft' && dupCheck.duplicateOrder && (
+                <div className="banner error" role="alert">
+                  <strong>พบงานซ้ำ! เลข Order No. {dupCheck.duplicateOrder.orderNo || effectiveOrderNo} ถูกปิดงานไปแล้ว</strong>
+                  <br />
+                  {dupCheck.duplicateOrder.ownerName ? `ปิดโดย ${dupCheck.duplicateOrder.ownerName}` : 'ปิดงานไว้แล้วในระบบ'}
+                  {dupCheck.duplicateOrder.submittedAt ? ` · ${formatDate(dupCheck.duplicateOrder.submittedAt)}` : ''}
+                  <br />
+                  เลข NON ซ้ำได้ แต่เลข Order No. ห้ามซ้ำ กรุณาตรวจสอบ/แก้ไขเลข Order No. หรือลบงานที่ค้างนี้
+                </div>
+              )}
+              {job.state === 'draft' && !dupCheck.duplicateOrder && dupCheck.sameNonCount > 0 && (
+                <div className="banner notice" role="status">
+                  <strong>เลข NON {effectiveNon} เคยปิดงานแล้ว {dupCheck.sameNonCount} รายการ</strong>
+                  {dupCheck.sameNonOrders?.length ? ` (Order No. เดิม: ${dupCheck.sameNonOrders.join(', ')})` : ''}
+                  {' '}· Order No. คนละเลข สามารถส่งเป็นงานใหม่ได้
+                </div>
+              )}
               {report.needsReview && report.reviewFlags?.length ? (
                 <div className="ai-review-flags" role="status">
                   <strong>
@@ -1054,8 +1106,12 @@ function Technician({ demo, displayName }) {
                 <button
                   type="button"
                   className="button primary"
-                  disabled={busy || uploading || (!photoFlow && dirty)}
+                  disabled={busy || uploading || Boolean(dupCheck.duplicateOrder) || (!photoFlow && dirty)}
                   onClick={() => {
+                    if (dupCheck.duplicateOrder) {
+                      message.fail(new Error(`พบงานซ้ำ! เลข Order No. "${dupCheck.duplicateOrder.orderNo || effectiveOrderNo}" ถูกปิดงานไปแล้ว`));
+                      return;
+                    }
                     if (mustAck && !ack) {
                       message.fail(new Error('กรุณาติ๊กยืนยันด้านบนก่อนกดส่งงาน'));
                       ackRef.current?.focus();
