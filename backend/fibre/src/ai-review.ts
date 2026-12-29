@@ -897,6 +897,28 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
   if (photoData && suggestions.AI) suggestions.O = 1;
   if (unclear.length) add('unknown', 'uncertain', 'เปิดรูปเพื่อเช็กประเภทอีกครั้ง', unclear);
 
+  // Explicit immediate alerts for the 4 critical closeout fields (Order No., NON, L2, L3)
+  if (photoData) {
+    if (!photoData.fields.orderNo) {
+      reviewFlags.push('ไม่พบหรืออ่านเลข Order No. ไม่ชัด — กรุณาถ่ายเพิ่มหรือกรอกเอง');
+    } else if (photoData.conflicts.includes('orderNo')) {
+      reviewFlags.push('เลข Order No. ขัดกันในรูป — กรุณาตรวจสอบให้ถูกต้อง');
+    }
+    if (!photoData.fields.accessNumber && !photoData.fields.non) {
+      reviewFlags.push('ไม่พบหรืออ่านเลข NON ไม่ชัด — กรุณาถ่ายเพิ่มหรือกรอกเอง');
+    } else if (photoData.conflicts.includes('accessNumber') || photoData.conflicts.includes('non')) {
+      reviewFlags.push('เลข NON ขัดกันในรูป — กรุณาตรวจสอบให้ถูกต้อง');
+    }
+    const l2Check = checks.find(c => c.category === 'l2');
+    if (l2Check && l2Check.status === 'uncertain' && suggestions.U === undefined) {
+      reviewFlags.push('ค่า L2 (dBm) อ่านไม่ชัด — กรุณาถ่ายมิเตอร์ L2 ใหม่หรือกรอกค่าเอง');
+    }
+    const l3Check = checks.find(c => c.category === 'l3');
+    if (l3Check && l3Check.status === 'uncertain' && suggestions.AC === undefined) {
+      reviewFlags.push('ค่า L3 (dBm) อ่านไม่ชัด — กรุณาถ่ายมิเตอร์ L3 ใหม่หรือกรอกค่าเอง');
+    }
+  }
+
   const uniqueFlags = distinct(reviewFlags);
   const needsReview = uniqueFlags.length > 0
     || (photoData?.conflicts.length ?? 0) > 0

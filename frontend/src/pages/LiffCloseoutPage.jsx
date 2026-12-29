@@ -1032,6 +1032,27 @@ function Technician({ demo, displayName }) {
                 </div>
               </div>
               <PhotoResult report={report} job={job} manual={manual} editable={job.state === 'draft'} onManualChange={editManual} />
+              {job.state === 'draft' && (() => {
+                const unclearCritical = [];
+                if (!effectiveOrderNo) unclearCritical.push('Order No.');
+                if (!effectiveNon) unclearCritical.push('เลข NON');
+                const l2Check = report.checks?.find((c) => c.category === 'l2');
+                if (l2Check?.status === 'uncertain' && report.suggestions?.U === undefined && !manual.U.trim()) {
+                  unclearCritical.push('ค่า L2 (dBm)');
+                }
+                const l3Check = report.checks?.find((c) => c.category === 'l3');
+                if (l3Check?.status === 'uncertain' && report.suggestions?.AC === undefined && !manual.AC.trim()) {
+                  unclearCritical.push('ค่า L3 (dBm)');
+                }
+                if (!unclearCritical.length) return null;
+                return (
+                  <div className="banner error" role="alert">
+                    <strong><AlertTriangle size={15} aria-hidden="true" /> อ่านข้อมูลไม่ชัด: {unclearCritical.join(', ')}</strong>
+                    <br />
+                    กรุณาตรวจสอบ ถ่ายรูปเพิ่มให้ชัด หรือกรอกค่าในช่องด้านบนก่อนกดส่งงาน
+                  </div>
+                );
+              })()}
               {job.state === 'draft' && dupCheck.duplicateOrder && (
                 <div className="banner error" role="alert">
                   <strong>พบงานซ้ำ! เลข Order No. {dupCheck.duplicateOrder.orderNo || effectiveOrderNo} ถูกปิดงานไปแล้ว</strong>

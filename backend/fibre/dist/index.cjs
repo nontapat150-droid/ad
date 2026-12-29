@@ -39672,6 +39672,26 @@ function summarizeGemini(job, evidence, findings) {
   }
   if (photoData && suggestions.AI) suggestions.O = 1;
   if (unclear.length) add("unknown", "uncertain", "\u0E40\u0E1B\u0E34\u0E14\u0E23\u0E39\u0E1B\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E40\u0E0A\u0E47\u0E01\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07", unclear);
+  if (photoData) {
+    if (!photoData.fields.orderNo) {
+      reviewFlags.push("\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E2B\u0E23\u0E37\u0E2D\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E25\u0E02 Order No. \u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14 \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E16\u0E48\u0E32\u0E22\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E01\u0E40\u0E2D\u0E07");
+    } else if (photoData.conflicts.includes("orderNo")) {
+      reviewFlags.push("\u0E40\u0E25\u0E02 Order No. \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E43\u0E2B\u0E49\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
+    }
+    if (!photoData.fields.accessNumber && !photoData.fields.non) {
+      reviewFlags.push("\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E2B\u0E23\u0E37\u0E2D\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E25\u0E02 NON \u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14 \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E16\u0E48\u0E32\u0E22\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E01\u0E40\u0E2D\u0E07");
+    } else if (photoData.conflicts.includes("accessNumber") || photoData.conflicts.includes("non")) {
+      reviewFlags.push("\u0E40\u0E25\u0E02 NON \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E43\u0E2B\u0E49\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
+    }
+    const l2Check = checks.find((c) => c.category === "l2");
+    if (l2Check && l2Check.status === "uncertain" && suggestions.U === void 0) {
+      reviewFlags.push("\u0E04\u0E48\u0E32 L2 (dBm) \u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14 \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E16\u0E48\u0E32\u0E22\u0E21\u0E34\u0E40\u0E15\u0E2D\u0E23\u0E4C L2 \u0E43\u0E2B\u0E21\u0E48\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E01\u0E04\u0E48\u0E32\u0E40\u0E2D\u0E07");
+    }
+    const l3Check = checks.find((c) => c.category === "l3");
+    if (l3Check && l3Check.status === "uncertain" && suggestions.AC === void 0) {
+      reviewFlags.push("\u0E04\u0E48\u0E32 L3 (dBm) \u0E2D\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14 \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E16\u0E48\u0E32\u0E22\u0E21\u0E34\u0E40\u0E15\u0E2D\u0E23\u0E4C L3 \u0E43\u0E2B\u0E21\u0E48\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E01\u0E04\u0E48\u0E32\u0E40\u0E2D\u0E07");
+    }
+  }
   const uniqueFlags = distinct(reviewFlags);
   const needsReview = uniqueFlags.length > 0 || (photoData?.conflicts.length ?? 0) > 0 || checks.some((c) => c.status === "uncertain" || c.status === "different");
   const classifications = Object.fromEntries(photos.map((photo) => [photo.id, photo.categories]));
