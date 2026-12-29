@@ -118,6 +118,8 @@ function geminiHeaders(apiKey: string, extra?: Record<string, string>, env: Gemi
   };
   const proxyToken = env.GEMINI_PROXY_TOKEN?.trim();
   if (proxyToken) headers['x-gemini-proxy-token'] = proxyToken;
+  const cfAigToken = env.GEMINI_CF_AIG_TOKEN?.trim();
+  if (cfAigToken) headers['cf-aig-authorization'] = `Bearer ${cfAigToken}`;
   return headers;
 }
 
