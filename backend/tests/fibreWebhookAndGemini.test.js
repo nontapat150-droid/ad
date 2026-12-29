@@ -365,3 +365,42 @@ test('normalizeGeminiFinding converts Thai numerals, BE dates, optical dBm, reje
   assert.equal(edge.installDate, null);
   assert.deepEqual(edge.categories, ['other']);
 });
+
+test('normalizeOrderNo handles exact, missing P, OCR lookalikes, Thai digits/spaces, and preserves truncated values', () => {
+  const expected = 'P2612231029175484';
+  assert.equal(geminiMod.AIS_ORDER_NO_RE.test(expected), true);
+
+  // Exact valid 17-char Order No.
+  assert.equal(geminiMod.normalizeOrderNo('P2612231029175484'), expected);
+
+  // Missing leading P (16 digits starting with 2)
+  assert.equal(geminiMod.normalizeOrderNo('2612231029175484'), expected);
+
+  // OCR lookalikes in 16-char tail (O->0, I->1, B->8)
+  assert.equal(geminiMod.normalizeOrderNo('P2612231O29I754B4'), expected);
+
+  // Spaces + Thai digits
+  assert.equal(geminiMod.normalizeOrderNo('P๒๖๑๒๒๓ 1029175484'), expected);
+
+  // OCR-misread prefix F/R followed by 2... tail
+  assert.equal(geminiMod.normalizeOrderNo('F2612231029175484'), expected);
+
+  // Truncated Order No. preserved as-is and rejected by AIS_ORDER_NO_RE
+  const truncated = geminiMod.normalizeOrderNo('2612111031');
+  assert.equal(truncated, '2612111031');
+  assert.equal(geminiMod.AIS_ORDER_NO_RE.test(truncated), false);
+
+  // Also wired into normalizeGeminiFinding
+  const finding = geminiMod.normalizeGeminiFinding({
+    slot: 1,
+    categories: ['job_details'],
+    nonCode: null,
+    l2Dbm: null,
+    l3Dbm: null,
+    approved: null,
+    cableMeters: null,
+    serials: [],
+    orderNo: 'P๒๖๑๒๒๓ 1O29I754B4',
+  });
+  assert.equal(finding.orderNo, expected);
+});

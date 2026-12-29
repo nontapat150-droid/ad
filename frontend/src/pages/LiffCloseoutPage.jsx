@@ -124,7 +124,7 @@ function PhotoResult({ report, job, manual, editable, onManualChange }) {
                       key === 'T' ? 'เช่น 120' :
                       key === 'Q' ? 'เช่น 800 หรือ 0' :
                       key === 'accessNumber' ? 'เช่น 8807221415' :
-                      key === 'AD' ? 'เช่น L3-26-0746' : 'กรอก Order No. (เช่น P26...)…'
+                      key === 'AD' ? 'เช่น L3-26-0746' : 'เช่น P2612231029175484'
                     }
                     maxLength={80}
                     value={manual[key]}
@@ -1055,6 +1055,9 @@ function Technician({ demo, displayName }) {
               {job.state === 'draft' && (() => {
                 const unclearCritical = [];
                 if (!effectiveOrderNo) unclearCritical.push('Order No.');
+                else if (!/^P\d{16}$/i.test(effectiveOrderNo.trim())) {
+                  unclearCritical.push('Order No. (ต้องขึ้นต้น P + ตัวเลข 16 หลัก เช่น P2612231029175484)');
+                }
                 if (!effectiveNon) unclearCritical.push('เลข NON');
                 const l2Check = report.checks?.find((c) => c.category === 'l2');
                 if (l2Check?.status === 'uncertain' && report.suggestions?.U === undefined && !manual.U.trim()) {

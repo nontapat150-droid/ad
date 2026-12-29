@@ -84,7 +84,7 @@ const instructions = [
   'Classify fibre job photos independently. Return exactly one object per numbered slot. A photo can show several kinds of evidence. Never transfer a field from one image to another.',
   'PRECISION RULE: All photos in this request belong to the SAME single installation job. Inspect every digit and letter character-by-character for orderNo, accessNumber/jobNon, fibreNumber, nonCode, and serials—distinguish 0/O, 1/I/l, 5/S, 8/B, 2/Z, and 6/G carefully and preserve full length without truncation. Extract every legible labeled field thoroughly from high-contrast digital app screens (รายละเอียดงาน, ยืนยันข้อมูล, ประวัติการทำงาน -> ระยะทาง, แจ้งเตือน popups) as well as physical stickers and optical meters. On optical meters, read the exact negative dBm decimal (e.g. -17.19, -22.50).',
   'IMPORTANT: If a photo is a LINE chat screenshot whose chat header/title at the top says "LineBot" (or "Line Bot" / "LINE Bot"), DO NOT read or extract any job data from it—classify it strictly as ["other"] and set all extracted fields to null (and serials to []).',
-  'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., ActivationID, or Order Type) and keep EVERY character contiguous without spaces or truncation—AIS Fibre Order No. is usually ~17 characters starting with "P" followed by digits (e.g. P2612111031123456); never drop the leading "P" or trailing digits. read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier—read them digit-by-digit without spaces from Access Number, Internet No., หมายเลขอินเทอร์เน็ต, or a job NON label, and set both fields to that same number. Read customerName strictly from ชื่อลูกค้า, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from แพ็กเกจหลัก (keeping all wrapped lines, never from Playbox content or แพ็กเกจส่วนลด). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to งานติดตั้ง), and set installDate to null on job_details if only an appointment date or watermark date appears.',
+  'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., Fibre No., ActivationID, Order Type, or Access Number 880.../888...). Exact AIS Fibre Order No. format: uppercase "P" followed by EXACTLY 16 digits (YYMMDD + 10 digits = 17 characters total, e.g. P2612231029175484). Read EVERY digit from left to right without truncating or dropping the leading "P", and carefully distinguish 0/O, 1/I/l, 5/S, 8/B, 6/G, and 2/Z. Read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier—read them digit-by-digit without spaces from Access Number, Internet No., หมายเลขอินเทอร์เน็ต, or a job NON label, and set both fields to that same number. Read customerName strictly from ชื่อลูกค้า, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from แพ็กเกจหลัก (keeping all wrapped lines, never from Playbox content or แพ็กเกจส่วนลด). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to งานติดตั้ง), and set installDate to null on job_details if only an appointment date or watermark date appears.',
   'Read orderType from Order Type, or from the Order No. label only if its value is MA, Change Home Device, or New Connection. These three names are order types; never put them in orderNo. หมายเลขอินเทอร์เน็ต, Internet No., Access Number, and NON (เลข NON) are the exact same number. Preserve leading zeroes and omit spaces in codes.',
   'Use checkin for a photo showing a technician checking in at the job site (e.g. a selfie with a worker in work gear and an on-site time/location stamp) or a successful check-in screen. Use non for a physical sticker on a router with a recognizable NON, Internet No., or หมายเลขอินเทอร์เน็ต field; AIS Fibre NON/Internet No. is typically a 10-digit number starting with 880 or 888 (never read phone numbers, S/N, or MAC as nonCode), and set nonCode only when every digit is clearly legible. Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or ••••) appear: (1) handwritten Wi-Fi name (e.g. ชื่อ: ...) and password (e.g. รหัส: ...) on the front of a cardboard router box (photographed directly or inside the เพิ่มรูปภาพ -> รูปถ่ายผู้ใช้บริการ preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi. Use sign for a physical AIS Fibre advertising sign mounted on site, not for a logo overlay. Use playbox_present only for a visible AIS Playbox or a Playbox entry in the installed-device screen.',
   'Use l2 for an OUTDOOR fibre distribution/splitter point—most commonly an opened BLACK L2 plastic splitter box/enclosure (typically with a white splitter block inside, blue SC ports/adapters, and yellow/blue/black fibre pigtails directly behind or beside the meter, even when zoomed in so no pole or sky is visible) or an outdoor box on a utility pole/outside cables. Use l3 for the L3 enclosure with an explicit L3 sticker/name (read l3Name from the printed L3 identifier; never classify a green SC/APC connector on a meter as L3 unless an L3 enclosure/sticker name is shown). A cabinet is evidence even without a value.',
@@ -287,6 +287,43 @@ function deduplicateSerials(serials: GeminiFinding['serials']): GeminiFinding['s
   });
 }
 
+export const AIS_ORDER_NO_RE = /^P\d{16}$/u;
+
+function fixOrderNoDigitLookalikes(tail: string): string {
+  return tail
+    .replace(/[OQ]/gu, '0')
+    .replace(/[IL]/gu, '1')
+    .replace(/S/gu, '5')
+    .replace(/B/gu, '8')
+    .replace(/Z/gu, '2')
+    .replace(/G/gu, '6');
+}
+
+export function normalizeOrderNo(raw: string | null | undefined): string | null {
+  const cleaned = cleanCodeString(raw);
+  if (!cleaned) return null;
+  const upper = cleaned.toUpperCase();
+
+  // 17 chars starting with P (or OCR-misread F/R followed by a 2... year prefix)
+  if (upper.length === 17 && (upper.startsWith('P') || ((upper.startsWith('F') || upper.startsWith('R')) && upper[1] === '2'))) {
+    const tail = fixOrderNoDigitLookalikes(upper.slice(1));
+    if (/^\d{16}$/u.test(tail) && (upper.startsWith('P') || tail.startsWith('2'))) {
+      return 'P' + tail;
+    }
+  }
+
+  // 16 digit-like chars starting with '2' (missing leading P)
+  if (upper.length === 16 && upper.startsWith('2')) {
+    const tail = fixOrderNoDigitLookalikes(upper);
+    if (/^\d{16}$/u.test(tail)) {
+      return 'P' + tail;
+    }
+  }
+
+  // Keep partial/unrecognized cleaned value so UI & admin can see and warn
+  return upper;
+}
+
 export function normalizeGeminiFinding(finding: GeminiFinding): GeminiFinding {
   let categories = [...new Set(finding.categories)];
   let l2Dbm = normalizeOpticalDbm(finding.l2Dbm);
@@ -309,7 +346,7 @@ export function normalizeGeminiFinding(finding: GeminiFinding): GeminiFinding {
     nonCode,
     accessNumber: accessNumber ?? jobNon,
     jobNon: jobNon ?? accessNumber,
-    orderNo: cleanCodeString(finding.orderNo),
+    orderNo: normalizeOrderNo(finding.orderNo),
     ttNo: cleanCodeString(finding.ttNo),
     fibreNumber: cleanCodeString(finding.fibreNumber),
     l2Dbm,

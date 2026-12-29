@@ -39045,6 +39045,7 @@ var normalizeWhitespace = (value) => value.normalize("NFKC").replace(/\s+/gu, " 
 var packageComparable = (value) => normalizeWhitespace(value).replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 var normalizeSerialKey = (value) => value.replace(/[\s-]+/gu, "").toUpperCase();
 var isAisFibreNon = (code) => /^(?:880|888)\d{7}$/u.test(code);
+var AIS_ORDER_NO_RE = /^P\d{16}$/u;
 function editDistance(a, b, maxDist = 2) {
   if (a === b) return 0;
   const la = a.length;
@@ -39301,8 +39302,9 @@ function summarizeGemini(job, evidence, findings) {
       const value = photo.finding?.orderNo?.trim();
       return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
+    const validOrderValues = orderValues.filter((entry) => AIS_ORDER_NO_RE.test(cleanCode(entry.value) ?? entry.value.toUpperCase()));
     const orderRes = resolveValues(
-      orderValues,
+      validOrderValues.length ? validOrderValues : orderValues,
       (v) => cleanCode(v) ?? v.toUpperCase(),
       new Set(separateCableOrders),
       (a, b) => a.length >= b.length ? a : b
@@ -39675,6 +39677,8 @@ function summarizeGemini(job, evidence, findings) {
   if (photoData) {
     if (!photoData.fields.orderNo) {
       reviewFlags.push("\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E2B\u0E23\u0E37\u0E2D\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E25\u0E02 Order No. \u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14 \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E16\u0E48\u0E32\u0E22\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E01\u0E23\u0E2D\u0E01\u0E40\u0E2D\u0E07");
+    } else if (!AIS_ORDER_NO_RE.test(photoData.fields.orderNo)) {
+      reviewFlags.push(`\u0E40\u0E25\u0E02 Order No. "${photoData.fields.orderNo}" \u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A 17 \u0E2B\u0E25\u0E31\u0E01 (\u0E1B\u0E01\u0E15\u0E34\u0E02\u0E36\u0E49\u0E19\u0E15\u0E49\u0E19 P + \u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 16 \u0E2B\u0E25\u0E31\u0E01 \u0E40\u0E0A\u0E48\u0E19 P2612231029175484) \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A`);
     } else if (photoData.conflicts.includes("orderNo")) {
       reviewFlags.push("\u0E40\u0E25\u0E02 Order No. \u0E02\u0E31\u0E14\u0E01\u0E31\u0E19\u0E43\u0E19\u0E23\u0E39\u0E1B \u2014 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E43\u0E2B\u0E49\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
     }
@@ -39856,7 +39860,7 @@ var instructions = [
   "Classify fibre job photos independently. Return exactly one object per numbered slot. A photo can show several kinds of evidence. Never transfer a field from one image to another.",
   "PRECISION RULE: All photos in this request belong to the SAME single installation job. Inspect every digit and letter character-by-character for orderNo, accessNumber/jobNon, fibreNumber, nonCode, and serials\u2014distinguish 0/O, 1/I/l, 5/S, 8/B, 2/Z, and 6/G carefully and preserve full length without truncation. Extract every legible labeled field thoroughly from high-contrast digital app screens (\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E07\u0E32\u0E19, \u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25, \u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E17\u0E33\u0E07\u0E32\u0E19 -> \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07, \u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 popups) as well as physical stickers and optical meters. On optical meters, read the exact negative dBm decimal (e.g. -17.19, -22.50).",
   'IMPORTANT: If a photo is a LINE chat screenshot whose chat header/title at the top says "LineBot" (or "Line Bot" / "LINE Bot"), DO NOT read or extract any job data from it\u2014classify it strictly as ["other"] and set all extracted fields to null (and serials to []).',
-  'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., ActivationID, or Order Type) and keep EVERY character contiguous without spaces or truncation\u2014AIS Fibre Order No. is usually ~17 characters starting with "P" followed by digits (e.g. P2612111031123456); never drop the leading "P" or trailing digits. read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier\u2014read them digit-by-digit without spaces from Access Number, Internet No., \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15, or a job NON label, and set both fields to that same number. Read customerName strictly from \u0E0A\u0E37\u0E48\u0E2D\u0E25\u0E39\u0E01\u0E04\u0E49\u0E32, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2B\u0E25\u0E31\u0E01 (keeping all wrapped lines, never from Playbox content or \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2A\u0E48\u0E27\u0E19\u0E25\u0E14). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to \u0E07\u0E32\u0E19\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07), and set installDate to null on job_details if only an appointment date or watermark date appears.',
+  'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., Fibre No., ActivationID, Order Type, or Access Number 880.../888...). Exact AIS Fibre Order No. format: uppercase "P" followed by EXACTLY 16 digits (YYMMDD + 10 digits = 17 characters total, e.g. P2612231029175484). Read EVERY digit from left to right without truncating or dropping the leading "P", and carefully distinguish 0/O, 1/I/l, 5/S, 8/B, 6/G, and 2/Z. Read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier\u2014read them digit-by-digit without spaces from Access Number, Internet No., \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15, or a job NON label, and set both fields to that same number. Read customerName strictly from \u0E0A\u0E37\u0E48\u0E2D\u0E25\u0E39\u0E01\u0E04\u0E49\u0E32, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2B\u0E25\u0E31\u0E01 (keeping all wrapped lines, never from Playbox content or \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2A\u0E48\u0E27\u0E19\u0E25\u0E14). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to \u0E07\u0E32\u0E19\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07), and set installDate to null on job_details if only an appointment date or watermark date appears.',
   "Read orderType from Order Type, or from the Order No. label only if its value is MA, Change Home Device, or New Connection. These three names are order types; never put them in orderNo. \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15, Internet No., Access Number, and NON (\u0E40\u0E25\u0E02 NON) are the exact same number. Preserve leading zeroes and omit spaces in codes.",
   "Use checkin for a photo showing a technician checking in at the job site (e.g. a selfie with a worker in work gear and an on-site time/location stamp) or a successful check-in screen. Use non for a physical sticker on a router with a recognizable NON, Internet No., or \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15 field; AIS Fibre NON/Internet No. is typically a 10-digit number starting with 880 or 888 (never read phone numbers, S/N, or MAC as nonCode), and set nonCode only when every digit is clearly legible. Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or \u2022\u2022\u2022\u2022) appear: (1) handwritten Wi-Fi name (e.g. \u0E0A\u0E37\u0E48\u0E2D: ...) and password (e.g. \u0E23\u0E2B\u0E31\u0E2A: ...) on the front of a cardboard router box (photographed directly or inside the \u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E39\u0E1B\u0E20\u0E32\u0E1E -> \u0E23\u0E39\u0E1B\u0E16\u0E48\u0E32\u0E22\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23 preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi. Use sign for a physical AIS Fibre advertising sign mounted on site, not for a logo overlay. Use playbox_present only for a visible AIS Playbox or a Playbox entry in the installed-device screen.",
   "Use l2 for an OUTDOOR fibre distribution/splitter point\u2014most commonly an opened BLACK L2 plastic splitter box/enclosure (typically with a white splitter block inside, blue SC ports/adapters, and yellow/blue/black fibre pigtails directly behind or beside the meter, even when zoomed in so no pole or sky is visible) or an outdoor box on a utility pole/outside cables. Use l3 for the L3 enclosure with an explicit L3 sticker/name (read l3Name from the printed L3 identifier; never classify a green SC/APC connector on a meter as L3 unless an L3 enclosure/sticker name is shown). A cabinet is evidence even without a value.",
@@ -40046,6 +40050,27 @@ function deduplicateSerials(serials) {
     return { device: entry.device, value: entry.value };
   });
 }
+function fixOrderNoDigitLookalikes(tail) {
+  return tail.replace(/[OQ]/gu, "0").replace(/[IL]/gu, "1").replace(/S/gu, "5").replace(/B/gu, "8").replace(/Z/gu, "2").replace(/G/gu, "6");
+}
+function normalizeOrderNo(raw) {
+  const cleaned = cleanCodeString(raw);
+  if (!cleaned) return null;
+  const upper = cleaned.toUpperCase();
+  if (upper.length === 17 && (upper.startsWith("P") || (upper.startsWith("F") || upper.startsWith("R")) && upper[1] === "2")) {
+    const tail = fixOrderNoDigitLookalikes(upper.slice(1));
+    if (/^\d{16}$/u.test(tail) && (upper.startsWith("P") || tail.startsWith("2"))) {
+      return "P" + tail;
+    }
+  }
+  if (upper.length === 16 && upper.startsWith("2")) {
+    const tail = fixOrderNoDigitLookalikes(upper);
+    if (/^\d{16}$/u.test(tail)) {
+      return "P" + tail;
+    }
+  }
+  return upper;
+}
 function normalizeGeminiFinding(finding) {
   let categories = [...new Set(finding.categories)];
   let l2Dbm = normalizeOpticalDbm(finding.l2Dbm);
@@ -40064,7 +40089,7 @@ function normalizeGeminiFinding(finding) {
     nonCode,
     accessNumber: accessNumber ?? jobNon,
     jobNon: jobNon ?? accessNumber,
-    orderNo: cleanCodeString(finding.orderNo),
+    orderNo: normalizeOrderNo(finding.orderNo),
     ttNo: cleanCodeString(finding.ttNo),
     fibreNumber: cleanCodeString(finding.fibreNumber),
     l2Dbm,

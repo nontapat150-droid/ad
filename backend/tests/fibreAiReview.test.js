@@ -111,14 +111,14 @@ test('2 clear high-confidence disagreeing readings report a conflict and pick hi
 test('majority vote preserved: 2 clear agreeing photos beat 1 clear outlier without conflict', () => {
   const evidence = makeEvidence(3);
   const findings = [
-    makeFinding(1, { quality: 'clear', confidence: 0.86, orderNo: 'ORD-GOOD', accessNumber: '8809998887', orderType: 'New Connection' }),
-    makeFinding(2, { quality: 'clear', confidence: 0.87, orderNo: 'ORD-GOOD', accessNumber: '8809998887', orderType: 'New Connection' }),
-    makeFinding(3, { quality: 'clear', confidence: 0.99, orderNo: 'ORD-OUTLIER', accessNumber: '8800009999', orderType: 'MA' }),
+    makeFinding(1, { quality: 'clear', confidence: 0.86, orderNo: 'P2612231029175484', accessNumber: '8809998887', orderType: 'New Connection' }),
+    makeFinding(2, { quality: 'clear', confidence: 0.87, orderNo: 'P2612231029175484', accessNumber: '8809998887', orderType: 'New Connection' }),
+    makeFinding(3, { quality: 'clear', confidence: 0.99, orderNo: 'P2612231029175499', accessNumber: '8800009999', orderType: 'MA' }),
   ];
 
   const result = summarizeGemini(photoOnlyJob, evidence, findings);
 
-  assert.equal(result.photoData.fields.orderNo, 'ORD-GOOD');
+  assert.equal(result.photoData.fields.orderNo, 'P2612231029175484');
   assert.equal(result.photoData.fields.accessNumber, '8809998887');
   assert.equal(result.photoData.fields.orderType, 'New Connection');
   assert.deepEqual(result.photoData.conflicts, []);
@@ -222,4 +222,45 @@ test('l3Name consensus prefers clear reading over blurry outlier and flags clear
   assert.equal(rTie.photoData.fields.l3, 'L3-AAA01');
   assert.equal(rTie.needsReview, true);
   assert.ok(rTie.photoData.conflicts.some(m => m.includes('L3')));
+});
+
+test('valid 17-char AIS Order No. overrides truncated reading across photos without conflict', () => {
+  const evidence = makeEvidence(2);
+  const findings = [
+    makeFinding(1, { quality: 'clear', confidence: 0.95, orderNo: '2612231029', accessNumber: '8801234567' }),
+    makeFinding(2, { quality: 'clear', confidence: 0.88, orderNo: 'P2612231029175484', accessNumber: '8801234567' }),
+  ];
+
+  const result = summarizeGemini(photoOnlyJob, evidence, findings);
+
+  assert.equal(result.photoData.fields.orderNo, 'P2612231029175484');
+  assert.deepEqual(result.photoData.conflicts, []);
+  assert.ok(!(result.reviewFlags ?? []).some(m => m.includes('ไม่ครบ 17 หลัก')));
+});
+
+test('two different valid 17-char AIS Order Nos still trigger conflict', () => {
+  const evidence = makeEvidence(2);
+  const findings = [
+    makeFinding(1, { quality: 'clear', confidence: 0.95, orderNo: 'P2612231029175484', accessNumber: '8801234567' }),
+    makeFinding(2, { quality: 'clear', confidence: 0.90, orderNo: 'P2612231029175499', accessNumber: '8801234567' }),
+  ];
+
+  const result = summarizeGemini(photoOnlyJob, evidence, findings);
+
+  assert.equal(result.photoData.fields.orderNo, 'P2612231029175484');
+  assert.equal(result.needsReview, true);
+  assert.ok(result.photoData.conflicts.some(m => m.includes('Order No')));
+});
+
+test('truncated-only Order No. triggers incomplete 17-char reviewFlags warning and needsReview', () => {
+  const evidence = makeEvidence(1);
+  const findings = [
+    makeFinding(1, { quality: 'clear', confidence: 0.95, orderNo: '2612231029', accessNumber: '8801234567' }),
+  ];
+
+  const result = summarizeGemini(photoOnlyJob, evidence, findings);
+
+  assert.equal(result.photoData.fields.orderNo, '2612231029');
+  assert.equal(result.needsReview, true);
+  assert.ok((result.reviewFlags ?? []).includes('เลข Order No. "2612231029" ไม่ครบ 17 หลัก (ปกติขึ้นต้น P + ตัวเลข 16 หลัก เช่น P2612231029175484) — กรุณาตรวจสอบ'));
 });

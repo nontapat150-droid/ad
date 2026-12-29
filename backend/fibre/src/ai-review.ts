@@ -110,6 +110,7 @@ const normalizeWhitespace = (value: string) => value.normalize('NFKC').replace(/
 const packageComparable = (value: string) => normalizeWhitespace(value).replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 const normalizeSerialKey = (value: string) => value.replace(/[\s-]+/gu, '').toUpperCase();
 const isAisFibreNon = (code: string) => /^(?:880|888)\d{7}$/u.test(code);
+const AIS_ORDER_NO_RE = /^P\d{16}$/u;
 
 function editDistance(a: string, b: string, maxDist = 2) {
   if (a === b) return 0;
@@ -456,8 +457,9 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
       const value = photo.finding?.orderNo?.trim();
       return value && identifier.test(value) ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }] : [];
     });
+    const validOrderValues = orderValues.filter(entry => AIS_ORDER_NO_RE.test(cleanCode(entry.value) ?? entry.value.toUpperCase()));
     const orderRes = resolveValues(
-      orderValues,
+      validOrderValues.length ? validOrderValues : orderValues,
       v => cleanCode(v) ?? v.toUpperCase(),
       new Set(separateCableOrders),
       (a, b) => (a.length >= b.length ? a : b),
@@ -901,6 +903,8 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
   if (photoData) {
     if (!photoData.fields.orderNo) {
       reviewFlags.push('ไม่พบหรืออ่านเลข Order No. ไม่ชัด — กรุณาถ่ายเพิ่มหรือกรอกเอง');
+    } else if (!AIS_ORDER_NO_RE.test(photoData.fields.orderNo)) {
+      reviewFlags.push(`เลข Order No. "${photoData.fields.orderNo}" ไม่ครบ 17 หลัก (ปกติขึ้นต้น P + ตัวเลข 16 หลัก เช่น P2612231029175484) — กรุณาตรวจสอบ`);
     } else if (photoData.conflicts.includes('orderNo')) {
       reviewFlags.push('เลข Order No. ขัดกันในรูป — กรุณาตรวจสอบให้ถูกต้อง');
     }
