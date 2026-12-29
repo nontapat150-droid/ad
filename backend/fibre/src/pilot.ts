@@ -921,33 +921,33 @@ export class Pilot {
         job.fields = { ...parseNote(''), ...report.photoData.fields };
         if (manual) {
           const orderNo = manual.orderNo?.trim().replace(/\s+/gu, '');
-          if (orderNo && !job.fields.orderNo) job.fields.orderNo = orderNo.slice(0, 80);
+          if (orderNo) job.fields.orderNo = orderNo.slice(0, 80);
           const access = normalizeNonCode(manual.accessNumber) || manual.accessNumber?.trim().replace(/\s+/gu, '');
-          if (access && !job.fields.accessNumber) {
+          if (access) {
             job.fields.accessNumber = access.slice(0, 80);
             job.fields.non = access.slice(0, 80);
           }
           const entered: ReviewValues = {};
-          if (typeof manual.U === 'number' && Number.isFinite(manual.U) && report.suggestions?.U === undefined) {
+          if (typeof manual.U === 'number' && Number.isFinite(manual.U)) {
             const val = manual.U > 0 ? -Math.abs(manual.U) : manual.U;
             if (val < -100 || val >= 0) throw new PilotError('ค่า L2 (dBm) ต้องอยู่ระหว่าง -100 ถึง 0', 400);
             entered.U = val;
           }
-          if (typeof manual.AC === 'number' && Number.isFinite(manual.AC) && report.suggestions?.AC === undefined) {
+          if (typeof manual.AC === 'number' && Number.isFinite(manual.AC)) {
             const val = manual.AC > 0 ? -Math.abs(manual.AC) : manual.AC;
             if (val < -100 || val >= 0) throw new PilotError('ค่า L3 (dBm) ต้องอยู่ระหว่าง -100 ถึง 0', 400);
             entered.AC = val;
           }
-          if (manual.AD?.trim() && report.suggestions?.AD === undefined) {
+          if (manual.AD?.trim()) {
             const l3Name = manual.AD.trim().slice(0, 80);
             job.fields.l3 = l3Name;
             entered.AD = l3Name;
           }
-          if (typeof manual.T === 'number' && Number.isFinite(manual.T) && report.suggestions?.T === undefined) {
+          if (typeof manual.T === 'number' && Number.isFinite(manual.T)) {
             if (manual.T < 0 || manual.T > 100_000) throw new PilotError('ระยะสายต้องอยู่ระหว่าง 0 ถึง 100,000 เมตร', 400);
             entered.T = manual.T;
           }
-          if (typeof manual.Q === 'number' && Number.isFinite(manual.Q) && report.suggestions?.Q === undefined) {
+          if (typeof manual.Q === 'number' && Number.isFinite(manual.Q)) {
             if (manual.Q < 0 || manual.Q > 100_000) throw new PilotError('ค่าแรกเข้าต้องอยู่ระหว่าง 0 ถึง 100,000 บาท', 400);
             entered.Q = manual.Q;
           }

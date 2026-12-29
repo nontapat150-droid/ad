@@ -103,9 +103,13 @@ function PhotoResult({ report, job, manual, editable, onManualChange }) {
               <dt>{label}</dt>
               {allowEdit ? (
                 <dd className="photo-result-input-wrap">
-                  {missing && (
+                  {missing ? (
                     <span className="photo-result-warning">
                       {statusText(conflictKey ?? key, value, category)} · กรอกเพิ่มได้
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: '0.75rem', color: '#15803d', fontWeight: 500 }}>
+                      AI อ่านได้ · แก้ไขได้
                     </span>
                   )}
                   <input
@@ -116,12 +120,11 @@ function PhotoResult({ report, job, manual, editable, onManualChange }) {
                     aria-label={`กรอก${label}`}
                     inputMode={key === 'U' || key === 'AC' || key === 'T' || key === 'Q' ? 'decimal' : key === 'accessNumber' ? 'numeric' : 'text'}
                     placeholder={
-                      !missing ? `ค่าจาก AI: ${String(value)}` :
                       key === 'U' || key === 'AC' ? 'เช่น -17.5 (ใส่ 17.5 ระบบเติมลบให้)' :
                       key === 'T' ? 'เช่น 120' :
                       key === 'Q' ? 'เช่น 800 หรือ 0' :
                       key === 'accessNumber' ? 'เช่น 8807221415' :
-                      key === 'AD' ? 'เช่น L3-26-0746' : 'กรอก Order No.…'
+                      key === 'AD' ? 'เช่น L3-26-0746' : 'กรอก Order No. (เช่น P26...)…'
                     }
                     maxLength={80}
                     value={manual[key]}
@@ -478,7 +481,20 @@ function Technician({ demo, displayName }) {
 
   function showReport(next) {
     setReport(next);
-    if (next.state === 'complete') setStep('result');
+    if (next.state === 'complete') {
+      const f = next.photoData?.fields ?? {};
+      const v = next.suggestions ?? {};
+      setManual((prev) => ({
+        orderNo: prev.orderNo || (f.orderNo ? String(f.orderNo) : ''),
+        accessNumber: prev.accessNumber || (f.accessNumber ? String(f.accessNumber) : (f.non ? String(f.non) : '')),
+        U: prev.U || (v.U !== undefined && v.U !== null ? String(v.U) : ''),
+        AC: prev.AC || (v.AC !== undefined && v.AC !== null ? String(v.AC) : ''),
+        AD: prev.AD || (v.AD !== undefined && v.AD !== null ? String(v.AD) : ''),
+        T: prev.T || (v.T !== undefined && v.T !== null ? String(v.T) : ''),
+        Q: prev.Q || (v.Q !== undefined && v.Q !== null ? String(v.Q) : ''),
+      }));
+      setStep('result');
+    }
     if (next.state === 'error') message.fail(new Error(next.error || 'AI อ่านรูปไม่สำเร็จ กรุณาลองใหม่'));
   }
 
