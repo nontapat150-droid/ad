@@ -38689,6 +38689,12 @@ async function verifyLineId(idToken) {
   const displayName = profileName(data.name);
   return { id: data.sub, ...displayName ? { displayName } : {} };
 }
+async function resolveGroupForDiscovery(groupId) {
+  return lineGroupSummary(groupId).catch(() => ({
+    id: groupId,
+    name: "\u0E01\u0E25\u0E38\u0E48\u0E21 LINE " + groupId.slice(-6)
+  }));
+}
 async function lineWebhook(body, signature2, groups, isApprovedAdmin) {
   if (!verifyLineSignature(body, signature2, process.env.LINE_CHANNEL_SECRET ?? "")) {
     throw new PilotError("\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19 LINE webhook \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08", 401);
@@ -38701,20 +38707,26 @@ async function lineWebhook(body, signature2, groups, isApprovedAdmin) {
   }
   for (const event of payload.events ?? []) {
     const source = event.source;
-    if (event.type !== "message" || event.mode === "standby" || !event.replyToken || !source?.userId || event.message?.type !== "text") continue;
+    console.log(`[fibre-webhook] event=${event.type} source=${source?.type ?? "unknown"}`);
+    if (event.type === "join" && source?.type === "group" && source.groupId && LINE_GROUP_ID.test(source.groupId) && groups) {
+      await groups.discover(await resolveGroupForDiscovery(source.groupId));
+      continue;
+    }
+    if (event.type !== "message" || event.mode === "standby" || !source?.userId || event.message?.type !== "text") continue;
     const fromGroup = source.type === "group";
     if (source.type !== "user" && !fromGroup) continue;
+    const group = source.groupId;
+    const activeGroup = fromGroup ? groups ? await groups.active() : process.env.LINE_TEST_GROUP_ID : void 0;
+    if (fromGroup && group && group !== activeGroup && LINE_GROUP_ID.test(group) && groups) {
+      await groups.discover(await resolveGroupForDiscovery(group));
+    }
+    if (!event.replyToken) continue;
     const requestAdmin = !!isApprovedAdmin && !fromGroup && LINE_USER_ID.test(source.userId) && event.message.text?.trim().normalize("NFKC") === "\u0E41\u0E2D\u0E14\u0E21\u0E34\u0E19";
     const intent = fromGroup ? lineIntent(event.message) : event.message.text?.trim() ? commandIntent(event.message.text) : null;
     if (!requestAdmin && !intent) continue;
-    const group = source.groupId;
     const technician = allowedLineActor(source.userId, "tech");
     const approvedAdmin = fromGroup && !!isApprovedAdmin && LINE_USER_ID.test(source.userId) && await isApprovedAdmin(source.userId);
     const admin = fromGroup && (allowedLineActor(source.userId, "admin") || approvedAdmin);
-    const activeGroup = fromGroup ? groups ? await groups.active() : process.env.LINE_TEST_GROUP_ID : void 0;
-    if (fromGroup && group && group !== activeGroup && LINE_GROUP_ID.test(group) && admin && groups) {
-      await groups.discover(await lineGroupSummary(group));
-    }
     if (fromGroup && intent && source.groupId && process.env.LINE_DISCOVERY === "true" && !process.env.LINE_TEST_GROUP_ID && admin) console.info("LINE_TEST_GROUP_ID=" + source.groupId);
     if (!requestAdmin && !intent) continue;
     if (fromGroup && (!group || !LINE_GROUP_ID.test(group) || group !== activeGroup || !LINE_USER_ID.test(source.userId))) continue;
@@ -39605,15 +39617,14 @@ function readL3Barcode(bytes) {
 }
 
 // fibre/src/gemini.ts
-var DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-var GEMINI_FALLBACK_TEST_MODEL = "gemini-3.1-flash-lite";
+var DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+var GEMINI_FALLBACK_TEST_MODEL = "gemini-2.5-flash-lite";
 var GEMINI_ROTATION_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-3.8-flash",
-  "gemini-4-hydrogen"
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash"
 ];
-var THINKING_LOW_MODELS = /* @__PURE__ */ new Set([DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_TEST_MODEL, "gemini-3.5-flash-lite"]);
+var THINKING_LOW_MODELS = /* @__PURE__ */ new Set();
 var rateLimitedUntil = /* @__PURE__ */ new Map();
 var resultSchema = external_exports.object({
   images: external_exports.array(external_exports.object({
@@ -39680,22 +39691,42 @@ function geminiConfig(settings, env = process.env) {
   if (!isDemo2 && settings?.mode !== "production" && !syntheticPilot) return null;
   return { apiKey, model };
 }
-async function verifyGeminiKey(apiKey, model) {
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model), {
-    headers: { "x-goog-api-key": apiKey },
-    cache: "no-store",
-    signal: AbortSignal.timeout(15e3)
-  }).catch(() => {
-    throw new GeminiError("\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Gemini \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
-  });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {
+function sanitizeReason(reason, apiKey) {
+  let text = typeof reason === "string" ? reason : "";
+  if (apiKey) text = text.split(apiKey).join("[redacted]");
+  text = text.replace(/[\r\n\t]+/gu, " ").trim();
+  return text.length > 160 ? text.slice(0, 160) + "\u2026" : text;
+}
+async function verifyGeminiKey(apiKey, model, request = fetch) {
+  let response;
+  try {
+    response = await request("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model), {
+      headers: { "x-goog-api-key": apiKey },
+      cache: "no-store",
+      signal: AbortSignal.timeout(15e3)
     });
-    throw new GeminiError("\u0E15\u0E23\u0E27\u0E08\u0E04\u0E35\u0E22\u0E4C\u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E38\u0E48\u0E19 Gemini \u0E44\u0E21\u0E48\u0E1C\u0E48\u0E32\u0E19 \u0E04\u0E48\u0E32\u0E17\u0E35\u0E48\u0E43\u0E0A\u0E49\u0E2D\u0E22\u0E39\u0E48\u0E22\u0E31\u0E07\u0E40\u0E2B\u0E21\u0E37\u0E2D\u0E19\u0E40\u0E14\u0E34\u0E21");
+  } catch (error62) {
+    const safeReason = sanitizeReason(error62 instanceof Error ? error62.message : "network error", apiKey) || "network error";
+    throw new GeminiError(`\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Google Gemini API \u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08 (${safeReason})`);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const safeReason = sanitizeReason(payload?.error?.message, apiKey);
+    const status = response.status;
+    if (status === 404) {
+      throw new GeminiError(`\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E38\u0E48\u0E19 Gemini "${model}" \u0E43\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49 (\u0E25\u0E2D\u0E07\u0E40\u0E1B\u0E25\u0E35\u0E48\u0E22\u0E19\u0E40\u0E1B\u0E47\u0E19 gemini-2.5-flash \u0E2B\u0E23\u0E37\u0E2D gemini-2.0-flash)`);
+    }
+    if (status === 400 || status === 401 || status === 403) {
+      throw new GeminiError(`API Key \u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E44\u0E21\u0E48\u0E21\u0E35\u0E2A\u0E34\u0E17\u0E18\u0E34\u0E4C\u0E40\u0E02\u0E49\u0E32\u0E16\u0E36\u0E07 Gemini API (HTTP ${status}${safeReason ? ": " + safeReason : ""})`);
+    }
+    if (status === 429) {
+      throw new GeminiError("API Key \u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E44\u0E14\u0E49\u0E41\u0E15\u0E48\u0E40\u0E01\u0E34\u0E19\u0E42\u0E04\u0E27\u0E15\u0E32\u0E0A\u0E31\u0E48\u0E27\u0E04\u0E23\u0E32\u0E27 (HTTP 429)");
+    }
+    throw new GeminiError(`\u0E15\u0E23\u0E27\u0E08\u0E04\u0E35\u0E22\u0E4C\u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E37\u0E48\u0E2D\u0E23\u0E38\u0E48\u0E19 Gemini \u0E44\u0E21\u0E48\u0E1C\u0E48\u0E32\u0E19 (HTTP ${status}${safeReason ? ": " + safeReason : ""})`);
   }
   const description = await response.json().catch(() => null);
-  if (!description?.supportedGenerationMethods?.includes("generateContent")) {
-    throw new GeminiError("Gemini \u0E23\u0E38\u0E48\u0E19\u0E19\u0E35\u0E49\u0E43\u0E0A\u0E49\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E1C\u0E48\u0E32\u0E19\u0E23\u0E30\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49");
+  if (!Array.isArray(description?.supportedGenerationMethods) || !description.supportedGenerationMethods.includes("generateContent")) {
+    throw new GeminiError(`\u0E23\u0E38\u0E48\u0E19 Gemini "${model}" \u0E44\u0E21\u0E48\u0E23\u0E2D\u0E07\u0E23\u0E31\u0E1A generateContent \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B`);
   }
 }
 function rotationCandidates(primaryModel) {

@@ -7,6 +7,12 @@ import { LineGroupSettingsPanel } from './LineGroupSettingsPanel';
 import { Messages } from './Messages';
 
 const endpoint = '/fibre/admin/settings';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL_PRESETS = [
+  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (แนะนำ)' },
+  { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite' },
+  { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
+];
 
 function storageDescription(settings) {
   const { provider, photoProvider } = settings.storage || {};
@@ -27,7 +33,7 @@ function storageDescription(settings) {
 export function SystemSettingsPanel() {
   const [loaded, setLoaded] = useState(null);
   const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('');
+  const [model, setModel] = useState(DEFAULT_GEMINI_MODEL);
   const [mode, setMode] = useState('off');
   const [billing, setBilling] = useState(false);
   const [busy, setBusy] = useState('');
@@ -41,7 +47,7 @@ export function SystemSettingsPanel() {
       .then(({ data: settings }) => {
         if (!active) return;
         setLoaded(settings);
-        setModel(settings.gemini?.model || '');
+        setModel(settings.gemini?.model || DEFAULT_GEMINI_MODEL);
         setMode(settings.gemini?.mode || 'off');
       })
       .catch((problem) => {
@@ -71,18 +77,22 @@ export function SystemSettingsPanel() {
     geminiMessage.clear();
     try {
       const { data: settings } = await api.post(`${endpoint}/gemini`, {
-        model,
+        model: model.trim() || DEFAULT_GEMINI_MODEL,
         mode: removeKey ? 'off' : mode,
         billingConfirmed: billing,
         ...(removeKey ? { removeKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       });
       setLoaded(settings);
+      setModel(settings.gemini?.model || DEFAULT_GEMINI_MODEL);
       setApiKey('');
       setMode(settings.gemini?.mode || 'off');
       setBilling(false);
       geminiMessage.inform(removeKey ? 'ลบคีย์และปิดการตรวจรูปแล้ว' : 'บันทึกการตั้งค่า Gemini แล้ว');
     } catch (problem) {
-      geminiMessage.fail(problem);
+      const detail = problem?.response?.data?.error
+        || problem?.response?.data?.message
+        || (problem instanceof Error ? problem.message : 'บันทึกการตั้งค่า Gemini ไม่สำเร็จ');
+      geminiMessage.fail(new Error(detail));
     } finally {
       setBusy('');
     }
@@ -180,16 +190,40 @@ export function SystemSettingsPanel() {
                 placeholder={loaded.gemini?.keyConfigured ? 'เว้นว่างเพื่อใช้คีย์เดิม' : 'วาง API key ของ Gemini'}
               />
             </label>
-            <label className="field">
-              <span>ชื่อรุ่น Gemini</span>
+            <div className="field">
+              <label htmlFor="gemini-model-input">ชื่อรุ่น Gemini</label>
               <input
+                id="gemini-model-input"
                 value={model}
+                placeholder={DEFAULT_GEMINI_MODEL}
                 onChange={(event) => setModel(event.target.value)}
                 maxLength={100}
                 disabled={Boolean(busy)}
                 required
               />
-            </label>
+              <div
+                className="admin-date-filters"
+                role="group"
+                aria-label="เลือกรุ่น Gemini ที่แนะนำ"
+                style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}
+              >
+                {GEMINI_MODEL_PRESETS.map((preset) => {
+                  const active = model.trim() === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`date-pill${active ? ' active' : ''}`}
+                      aria-pressed={active}
+                      disabled={Boolean(busy)}
+                      onClick={() => setModel(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <label className="field">
               <span id="gemini-mode-label">การตรวจรูป</span>
               <select

@@ -89,7 +89,7 @@ export function LineGroupSettingsPanel() {
       {settings?.available === false ? (
         <p className="muted">ยังไม่ได้เปิดใช้การเลือกกลุ่ม LINE บนฐานข้อมูล MySQL ของระบบนี้</p>
       ) : (
-        <p className="muted">เชิญบอทเข้ากลุ่มใหม่ ให้แอดมินแท็กบอทในกลุ่ม แล้วกดโหลดรายชื่อกลุ่มในหน้านี้</p>
+        <p className="muted">เชิญบอท @ตัวช่วยปิดงาน เข้ากลุ่ม LINE หรือส่งข้อความ/แท็กบอทในกลุ่ม 1 ครั้ง แล้วกด &quot;โหลดรายชื่อกลุ่ม&quot;</p>
       )}
       <Messages {...message} />
       {settings?.available !== false && (

@@ -158,6 +158,13 @@ export async function verifyLineId(idToken: string) {
   return { id: data.sub, ...(displayName ? { displayName } : {}) };
 }
 
+async function resolveGroupForDiscovery(groupId: string): Promise<LineGroup> {
+  return lineGroupSummary(groupId).catch(() => ({
+    id: groupId,
+    name: 'กลุ่ม LINE ' + groupId.slice(-6),
+  }));
+}
+
 export async function lineWebhook(body: string, signature: string | null, groups?: {
   active(): Promise<string | undefined>;
   discover(group: LineGroup): Promise<void>;
@@ -169,24 +176,36 @@ export async function lineWebhook(body: string, signature: string | null, groups
   try { payload = JSON.parse(body); } catch { throw new PilotError('ข้อมูล webhook อ่านไม่ได้'); }
   for (const event of payload.events ?? []) {
     const source = event.source;
-    if (event.type !== 'message' || event.mode === 'standby' || !event.replyToken ||
-        !source?.userId || event.message?.type !== 'text') continue;
+    console.log(`[fibre-webhook] event=${event.type} source=${source?.type ?? 'unknown'}`);
+
+    // Auto-discover any LINE group when the bot is invited (never auto-activates)
+    if (event.type === 'join' && source?.type === 'group' && source.groupId && LINE_GROUP_ID.test(source.groupId) && groups) {
+      await groups.discover(await resolveGroupForDiscovery(source.groupId));
+      continue;
+    }
+
+    if (event.type !== 'message' || event.mode === 'standby' || !source?.userId || event.message?.type !== 'text') continue;
     const fromGroup = source.type === 'group';
     if (source.type !== 'user' && !fromGroup) continue;
+    const group = source.groupId;
+    const activeGroup = fromGroup ? (groups ? await groups.active() : process.env.LINE_TEST_GROUP_ID) : undefined;
+
+    // Discover ANY group sending a message even from non-admin LINE users
+    // (BO/ad admins log in via JWT and are not listed in fibre_line_admins).
+    // Never auto-activates the group; admin selects it explicitly in Settings.
+    if (fromGroup && group && group !== activeGroup && LINE_GROUP_ID.test(group) && groups) {
+      await groups.discover(await resolveGroupForDiscovery(group));
+    }
+
+    if (!event.replyToken) continue;
     const requestAdmin = !!isApprovedAdmin && !fromGroup && LINE_USER_ID.test(source.userId) &&
       event.message.text?.trim().normalize('NFKC') === 'แอดมิน';
     const intent = fromGroup ? lineIntent(event.message) : event.message.text?.trim() ? commandIntent(event.message.text) : null;
     if (!requestAdmin && !intent) continue;
-    const group = source.groupId;
     const technician = allowedLineActor(source.userId, 'tech');
     const approvedAdmin = fromGroup && !!isApprovedAdmin && LINE_USER_ID.test(source.userId) &&
       await isApprovedAdmin(source.userId);
-    const admin = fromGroup && (allowedLineActor(source.userId, 'admin') ||
-      approvedAdmin);
-    const activeGroup = fromGroup ? (groups ? await groups.active() : process.env.LINE_TEST_GROUP_ID) : undefined;
-    if (fromGroup && group && group !== activeGroup && LINE_GROUP_ID.test(group) && admin && groups) {
-      await groups.discover(await lineGroupSummary(group));
-    }
+    const admin = fromGroup && (allowedLineActor(source.userId, 'admin') || approvedAdmin);
     if (fromGroup && intent && source.groupId && process.env.LINE_DISCOVERY === 'true' &&
         !process.env.LINE_TEST_GROUP_ID && admin) console.info('LINE_TEST_GROUP_ID=' + source.groupId);
     if (!requestAdmin && !intent) continue;

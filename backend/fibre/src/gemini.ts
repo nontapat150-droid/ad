@@ -4,15 +4,15 @@ import { HEADERS, columnName } from './domain';
 import { L3_NAME, readL3Barcode } from './l3-barcode';
 import type { ColumnMapping, SheetColumnSample } from './xlsx';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-export const GEMINI_FALLBACK_TEST_MODEL = 'gemini-3.1-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_FALLBACK_TEST_MODEL = 'gemini-2.5-flash-lite';
 export const GEMINI_ROTATION_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
 ] as const;
-const THINKING_LOW_MODELS = new Set<string>([DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_TEST_MODEL, 'gemini-3.5-flash-lite']);
+// Omit Gemini 3.x-only thinkingConfig ({ thinkingLevel: 'LOW' }) for 2.x models to avoid HTTP 400.
+const THINKING_LOW_MODELS = new Set<string>();
 const rateLimitedUntil = new Map<string, number>();
 export type GeminiSettings = { apiKey?: string | null; model?: string; mode?: 'off' | 'demo' | 'production' };
 type GeminiEnvironment = Record<string, string | undefined>;
@@ -87,17 +87,43 @@ export function geminiConfig(settings?: GeminiSettings, env: GeminiEnvironment =
   return { apiKey, model };
 }
 
-export async function verifyGeminiKey(apiKey: string, model: string) {
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model), {
-    headers: { 'x-goog-api-key': apiKey }, cache: 'no-store', signal: AbortSignal.timeout(15_000),
-  }).catch(() => { throw new GeminiError('เชื่อมต่อ Gemini ไม่สำเร็จ กรุณาลองอีกครั้ง'); });
+function sanitizeReason(reason: unknown, apiKey: string): string {
+  let text = typeof reason === 'string' ? reason : '';
+  if (apiKey) text = text.split(apiKey).join('[redacted]');
+  text = text.replace(/[\r\n\t]+/gu, ' ').trim();
+  return text.length > 160 ? text.slice(0, 160) + '…' : text;
+}
+
+export async function verifyGeminiKey(apiKey: string, model: string, request: typeof fetch = fetch) {
+  let response: Response;
+  try {
+    response = await request('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model), {
+      headers: { 'x-goog-api-key': apiKey },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    const safeReason = sanitizeReason(error instanceof Error ? error.message : 'network error', apiKey) || 'network error';
+    throw new GeminiError(`เชื่อมต่อ Google Gemini API ไม่สำเร็จ (${safeReason})`);
+  }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new GeminiError('ตรวจคีย์หรือชื่อรุ่น Gemini ไม่ผ่าน ค่าที่ใช้อยู่ยังเหมือนเดิม');
+    const payload = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
+    const safeReason = sanitizeReason(payload?.error?.message, apiKey);
+    const status = response.status;
+    if (status === 404) {
+      throw new GeminiError(`ไม่พบรุ่น Gemini "${model}" ในบัญชีนี้ (ลองเปลี่ยนเป็น gemini-2.5-flash หรือ gemini-2.0-flash)`);
+    }
+    if (status === 400 || status === 401 || status === 403) {
+      throw new GeminiError(`API Key ไม่ถูกต้องหรือไม่มีสิทธิ์เข้าถึง Gemini API (HTTP ${status}${safeReason ? ': ' + safeReason : ''})`);
+    }
+    if (status === 429) {
+      throw new GeminiError('API Key ใช้งานได้แต่เกินโควตาชั่วคราว (HTTP 429)');
+    }
+    throw new GeminiError(`ตรวจคีย์หรือชื่อรุ่น Gemini ไม่ผ่าน (HTTP ${status}${safeReason ? ': ' + safeReason : ''})`);
   }
   const description = await response.json().catch(() => null) as { supportedGenerationMethods?: string[] } | null;
-  if (!description?.supportedGenerationMethods?.includes('generateContent')) {
-    throw new GeminiError('Gemini รุ่นนี้ใช้ตรวจรูปผ่านระบบไม่ได้');
+  if (!Array.isArray(description?.supportedGenerationMethods) || !description.supportedGenerationMethods.includes('generateContent')) {
+    throw new GeminiError(`รุ่น Gemini "${model}" ไม่รองรับ generateContent สำหรับตรวจรูป`);
   }
 }
 
