@@ -10,9 +10,10 @@ const ADMIN_MENU_GROUPS = [
   {
     label: 'เมนูหลัก',
     items: [
-      { key: 'home',      label: 'หน้าแรก',                  icon: HomeIcon      },
-      { key: 'inventory', label: 'ระบบคลัง',                 icon: InventoryIcon },
-      { key: 'bag',       label: 'กระเป๋าช่าง',               icon: BagIcon       },
+      { key: 'home',           label: 'หน้าแรก',                  icon: HomeIcon      },
+      { key: 'inventory',      label: 'ระบบคลัง',                 icon: InventoryIcon },
+      { key: 'fibre_closeout', label: 'ปิดงานติดตั้ง',            icon: CloseoutIcon  },
+      { key: 'bag',            label: 'กระเป๋าช่าง',               icon: BagIcon       },
       { key: 'customers', label: 'ข้อมูลลูกค้า',              icon: CustomersIcon },
       { key: 'users',     label: 'จัดการรายชื่อช่าง / ผู้ใช้', icon: UsersIcon     },
     ],
@@ -23,6 +24,7 @@ const NAV_PATHS = {
   home: '/dashboard',
   dashboard: '/dashboard',
   inventory: '/inventory',
+  fibre_closeout: '/fibre-closeout',
   bag: '/bag',
   customers: '/customers',
   users: '/users',
@@ -389,6 +391,11 @@ function HomeIcon({ active }) {
 function InventoryIcon({ active }) {
   return <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={active ? 2.2 : 1.75}>
     <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+  </svg>;
+}
+function CloseoutIcon({ active }) {
+  return <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={active ? 2.2 : 1.75}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
   </svg>;
 }
 function BagIcon({ active }) {

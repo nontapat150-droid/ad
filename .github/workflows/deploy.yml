@@ -27,10 +27,12 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
         
-      - name: 📦 Install Backend Dependencies
+      - name: 📦 Install Backend Dependencies & Build Fibre Bundle
         run: |
           cd backend
-          npm install --production
+          npm install
+          npm run build:fibre
+          npm prune --production
 
       - name: 🔑 Create Firebase Service Account Key
         run: |

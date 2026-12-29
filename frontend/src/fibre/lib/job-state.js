@@ -1,0 +1,23 @@
+export const JOB_STATUS_LABELS = {
+  DRAFT: 'ร่างงาน',
+  UPLOADING: 'กำลังอัปโหลดรูป',
+  AI_QUEUED: 'รอคิว AI อ่านรูป',
+  AI_PROCESSING: 'AI กำลังอ่านรูป',
+  AI_VERIFIED: 'AI อ่านครบพร้อมส่ง',
+  NEEDS_REVIEW: 'รอแอดมินตรวจสอบ',
+  AI_FAILED: 'AI อ่านรูปไม่สำเร็จ',
+  SUBMITTED: 'ส่งงานแล้ว · รอตรวจ',
+  APPROVED: 'ตรวจผ่านแล้ว',
+  REJECTED: 'ถูกตีกลับให้แก้ไข',
+};
+
+export function deriveJobStatus(job, gemini) {
+  if (job?.status) return job.status;
+  if (job?.state === 'reviewed') return 'APPROVED';
+  if (job?.state === 'submitted' || job?.state === 'pending_match') return 'SUBMITTED';
+  if (gemini?.state === 'running') return 'AI_PROCESSING';
+  if (gemini?.state === 'error') return 'AI_FAILED';
+  if (gemini?.state === 'complete') return gemini.needsReview ? 'NEEDS_REVIEW' : 'AI_VERIFIED';
+  if (job?.evidence?.some((item) => item.state === 'reserved')) return 'UPLOADING';
+  return 'DRAFT';
+}

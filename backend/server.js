@@ -23,6 +23,7 @@ const inventoryRouter = require('./routes/inventory');
 const usersRouter = require('./routes/users');
 const settingsRouter = require('./routes/settings');
 const uploadRouter = require('./routes/upload');
+const { fibreRouter, fibreWebhook, ensureFibreSchema } = require('./routes/fibre');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -36,6 +37,9 @@ app.use(cors({
   origin: process.env.FRONTEND_ORIGIN || 'https://bonusais.com',
   credentials: true,
 }));
+// LINE signature verification requires exact raw request bytes before express.json().
+app.use('/api/fibre/line/webhook', express.raw({ type: 'application/json', limit: '256kb' }), fibreWebhook);
+app.use('/fibre/line/webhook', express.raw({ type: 'application/json', limit: '256kb' }), fibreWebhook);
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
@@ -69,6 +73,7 @@ apiRouter.use('/inventory', inventoryRouter);
 apiRouter.use('/users', usersRouter);
 apiRouter.use('/settings', settingsRouter);
 apiRouter.use('/upload', uploadRouter);
+apiRouter.use('/fibre', fibreRouter);
 
 // เพื่อแก้ปัญหา cPanel Passenger ตัด /api ออก
 app.use('/api', apiRouter);
@@ -80,6 +85,8 @@ async function ensureAppSchema() {
     const { ensureTeamsSchema } = require('./utils/teamsSchema');
     await ensureTeamsSchema(pool);
     console.log('✅ teams schema ready');
+    await ensureFibreSchema();
+    console.log('✅ fibre schema ready');
   } catch (err) {
     console.error('App schema bootstrap failed:', pool.formatError(err));
   }

@@ -31,6 +31,20 @@ const NAV_CARDS = [
     ),
   },
   {
+    key: 'fibre_closeout',
+    path: '/fibre-closeout',
+    title: 'ปิดงานติดตั้ง (Fibre Closeout)',
+    desc: 'ตรวจรูปหลักฐานปิดงานจาก LINE, ผลอ่าน AI, นำเข้า Excel และดาวน์โหลดรายงาน',
+    badge: 'งานติดตั้ง',
+    accent: 'from-lime-500 to-green-600',
+    iconBg: 'bg-lime-100 text-lime-700',
+    icon: (
+      <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     key: 'bag',
     path: '/bag',
     title: 'กระเป๋าช่าง',
@@ -165,7 +179,7 @@ export default function UnifiedDashboard() {
             </div>
 
             {/* ── Navigation Cards ── */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {NAV_CARDS.map((card) => (
                 <button
                   key={card.key}
