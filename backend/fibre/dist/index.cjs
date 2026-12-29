@@ -40582,7 +40582,7 @@ function mysqlWorkServices() {
     async load() {
       return withTransaction(async (conn) => {
         const [metaRows] = await conn.query(
-          "SELECT v FROM fibre_work_meta WHERE k = ? FOR SHARE",
+          "SELECT v FROM fibre_work_meta WHERE k = ? LOCK IN SHARE MODE",
           ["revision"]
         );
         revision = Number(metaRows[0]?.v ?? 0);

@@ -212,7 +212,7 @@ export function mysqlWorkServices(): Services {
     async load() {
       return withTransaction(async conn => {
         const [metaRows] = await conn.query<(RowDataPacket & { v: number })[]>(
-          'SELECT v FROM fibre_work_meta WHERE k = ? FOR SHARE',
+          'SELECT v FROM fibre_work_meta WHERE k = ? LOCK IN SHARE MODE',
           ['revision'],
         );
         revision = Number(metaRows[0]?.v ?? 0);
