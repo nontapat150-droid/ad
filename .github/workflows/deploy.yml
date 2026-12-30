@@ -5,6 +5,17 @@ on:
     branches:
       - main
       - แก้ระบบเช็คอิน
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: 'Force full deploy including backend node_modules.zip'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
@@ -15,30 +26,72 @@ jobs:
     steps:
       - name: 📦 Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 🧭 Detect changed paths
+        id: changes
+        run: |
+          FRONTEND=false
+          BACKEND=false
+          BACKEND_DEPS=false
+          FORCE_ALL="${{ github.event.inputs.force_all || 'false' }}"
+          BEFORE="${{ github.event.before }}"
+          SHA="${{ github.sha }}"
+
+          if [ "$FORCE_ALL" = "true" ]; then
+            echo "Manual force_all=true -> deploying frontend, backend, and backend_deps"
+            FRONTEND=true
+            BACKEND=true
+            BACKEND_DEPS=true
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "No valid previous SHA ('$BEFORE') -> safe fallback: frontend + backend (skip node_modules.zip)"
+            FRONTEND=true
+            BACKEND=true
+            BACKEND_DEPS=false
+          else
+            CHANGED="$(git diff --name-only "$BEFORE" "$SHA")"
+            echo "Changed files between $BEFORE and $SHA:"
+            echo "$CHANGED"
+            if echo "$CHANGED" | grep -q '^frontend/'; then
+              FRONTEND=true
+            fi
+            if echo "$CHANGED" | grep -q '^backend/'; then
+              BACKEND=true
+            fi
+            if echo "$CHANGED" | grep -Eq '^backend/package(-lock)?\.json$'; then
+              BACKEND_DEPS=true
+            fi
+          fi
+
+          echo "Detected flags -> frontend=$FRONTEND backend=$BACKEND backend_deps=$BACKEND_DEPS"
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
+          echo "backend_deps=$BACKEND_DEPS" >> "$GITHUB_OUTPUT"
 
       - name: ⚙️ Setup Node.js
+        if: steps.changes.outputs.frontend == 'true' || steps.changes.outputs.backend == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            backend/package-lock.json
 
       - name: 🛠️ Build Frontend (React/Vite)
+        if: steps.changes.outputs.frontend == 'true'
         run: |
           cd frontend
           npm install --legacy-peer-deps
           npm run build
-        
-      - name: 📦 Install Backend Dependencies & Build Fibre Bundle
-        run: |
-          cd backend
-          npm install
-          npm run build:fibre
-          npm prune --production
 
-      - name: 🔑 Create Firebase Service Account Key
-        run: |
-          echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' > backend/config/firebase-service-account.json
+      - name: 🔍 Verify unzip.php in build output
+        if: steps.changes.outputs.frontend == 'true'
+        run: test -f frontend/dist/unzip.php
 
       - name: 📂 Deploy Frontend to public_html
+        if: steps.changes.outputs.frontend == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -55,12 +108,23 @@ jobs:
             api/**
             cgi-bin/**
 
-      - name: 🗜️ Zip Backend node_modules
+      - name: 📦 Install Backend Dependencies & Build Fibre Bundle
+        if: steps.changes.outputs.backend == 'true'
         run: |
           cd backend
-          zip -q -r node_modules.zip node_modules
+          npm install
+          npm run build:fibre
+          if [ "${{ steps.changes.outputs.backend_deps }}" = "true" ]; then
+            npm prune --production
+          fi
+
+      - name: 🔑 Create Firebase Service Account Key
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' > backend/config/firebase-service-account.json
 
       - name: 📂 Deploy Backend Source Files
+        if: steps.changes.outputs.backend == 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -79,16 +143,21 @@ jobs:
             **/node_modules/**
             **/node_modules.zip
 
+      - name: 🗜️ Zip Backend node_modules
+        if: steps.changes.outputs.backend_deps == 'true'
+        run: |
+          cd backend
+          zip -q -r node_modules.zip node_modules
+
       - name: 📦 Upload node_modules.zip via FTP
+        if: steps.changes.outputs.backend_deps == 'true'
         run: |
           curl --ftp-create-dirs \
             -T backend/node_modules.zip \
             "ftp://${{ secrets.FTP_SERVER }}/backend/node_modules.zip" \
             --user "${{ secrets.FTP_USERNAME }}:${{ secrets.FTP_PASSWORD }}"
 
-      - name: 🔍 Verify unzip.php in build output
-        run: test -f frontend/dist/unzip.php
-
       - name: 🚀 Trigger Server Unzip & Restart
+        if: steps.changes.outputs.backend_deps == 'true'
         run: |
           curl -sS "https://bonusais.com/unzip.php?secret=bount_deploy_secret_2026"

@@ -2077,6 +2077,7 @@ export default function FibreAdminPage() {
                 {/* Slide-over Sheet for Read-Only Row Detail & Job Review (keeps table mounted behind) */}
                 <Sheet open={anyDetailOpen} onOpenChange={(open) => { if (!open) closeDetail(); }}>
                   <SheetContent
+                    showClose={false}
                     className="fibre-scope fibre-admin-theme fibre-sheet w-full sm:max-w-3xl overflow-y-auto p-4 sm:p-6"
                     onEscapeKeyDown={(event) => {
                       if (lightboxOpen || rejectOpen) event.preventDefault();
@@ -2087,7 +2088,7 @@ export default function FibreAdminPage() {
                   >
                     {rowOpen && rowDetail && (
                       <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
-                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12, paddingRight: 36 }}>
+                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
                           <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
                             <ArrowLeft size={16} aria-hidden="true" />ปิดหน้าต่าง
                           </button>
@@ -2214,7 +2215,7 @@ export default function FibreAdminPage() {
 
                     {jobOpen && detail && (
                       <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
-                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12, paddingRight: 36 }}>
+                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
                           <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
                             <ArrowLeft size={16} aria-hidden="true" />ปิดหน้าต่าง
                           </button>
