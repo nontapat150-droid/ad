@@ -131,12 +131,13 @@ const { $schema: _draft, ...responseJsonSchema } = z.toJSONSchema(resultSchema, 
   },
 });
 const instructions = [
-  'Classify fibre job photos independently. Return exactly one object per numbered slot. A photo can show several kinds of evidence. Never transfer a field from one image to another.',
+  'Classify fibre job photos independently. Each image is wrapped strictly between [START IMAGE SLOT k OF N] and [END IMAGE SLOT k]. Classify ONLY what is literally visible inside slot k—never bleed categories, numbers, or labels from neighboring slots. Return exactly one object per numbered slot. A photo can show several kinds of evidence.',
   'PRECISION RULE: All photos in this request belong to the SAME single installation job. Inspect every digit and letter character-by-character for orderNo, accessNumber/jobNon, fibreNumber, nonCode, and serials—distinguish 0/O, 1/I/l, 5/S, 8/B, 2/Z, and 6/G carefully and preserve full length without truncation. Extract every legible labeled field thoroughly from high-contrast digital app screens (รายละเอียดงาน, ยืนยันข้อมูล, ประวัติการทำงาน -> ระยะทาง, แจ้งเตือน popups) as well as physical stickers and optical meters. On optical meters, read the exact negative dBm decimal (e.g. -17.19, -22.50).',
   'IMPORTANT: If a photo is a LINE chat screenshot whose chat header/title at the top says "LineBot" (or "Line Bot" / "LINE Bot"), DO NOT read or extract any job data from it—classify it strictly as ["other"] and set all extracted fields to null (and serials to []).',
   'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., Fibre No., ActivationID, Order Type, or Access Number 880.../888...). Exact AIS Fibre Order No. format: uppercase "P" followed by EXACTLY 16 digits (YYMMDD + 10 digits = 17 characters total, e.g. P2612231029175484). Read EVERY digit from left to right without truncating or dropping the leading "P", and carefully distinguish 0/O, 1/I/l, 5/S, 8/B, 6/G, and 2/Z. Read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier—read them digit-by-digit without spaces from Access Number, Internet No., หมายเลขอินเทอร์เน็ต, or a job NON label, and set both fields to that same number. Read customerName strictly from ชื่อลูกค้า, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from แพ็กเกจหลัก (keeping all wrapped lines, never from Playbox content or แพ็กเกจส่วนลด). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to งานติดตั้ง), and set installDate to null on job_details if only an appointment date or watermark date appears.',
   'Read orderType from Order Type, or from the Order No. label only if its value is MA, Change Home Device, or New Connection. These three names are order types; never put them in orderNo. หมายเลขอินเทอร์เน็ต, Internet No., Access Number, and NON (เลข NON) are the exact same number. Preserve leading zeroes and omit spaces in codes.',
-  'Use checkin for a photo showing a technician checking in at the job site (e.g. a selfie with a worker in work gear and an on-site time/location stamp) or a successful check-in screen. Use non for a physical sticker on a router with a recognizable NON, Internet No., or หมายเลขอินเทอร์เน็ต field; AIS Fibre NON/Internet No. is typically a 10-digit number starting with 880 or 888 (never read phone numbers, S/N, or MAC as nonCode), and set nonCode only when every digit is clearly legible. Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or ••••) appear: (1) handwritten Wi-Fi name (e.g. ชื่อ: ...) and password (e.g. รหัส: ...) on the front of a cardboard router box (photographed directly or inside the เพิ่มรูปภาพ -> รูปถ่ายผู้ใช้บริการ preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi. Use sign for a physical AIS Fibre advertising sign mounted on site, not for a logo overlay. Use playbox_present only for a visible AIS Playbox or a Playbox entry in the installed-device screen.',
+  'STRICT NEGATIVE RULES (never misclassify): (1) checkin: ONLY a technician on-site selfie/work gear or a check-in confirmation screen—NEVER equipment close-ups with Timemark GPS watermarks. (2) non: ONLY a physical router/device sticker or handwritten NON written on equipment/box with a recognizable NON, Internet No., or หมายเลขอินเทอร์เน็ต field (10 digits starting with 880 or 888; never phone numbers, S/N, or MAC)—NEVER digital app screens (รายละเอียดงาน, ยืนยันข้อมูล, สรุปค่าธรรมเนียม). (3) cable: ONLY digital approval screens (ประวัติการทำงาน -> ระยะทาง or แจ้งเตือน popup saying "ได้รับการอนุมัติ ที่ ระยะ: ... เมตร")—NEVER physical coiled fibre cables, poles, or drop-wires. (4) playbox_present: ONLY a visible physical AIS Playbox device/box OR Playbox listed under อุปกรณ์ที่ส่งมอบ / installed devices—NEVER tag playbox_present when a job_details screen merely shows "Playbox content: N/A" or "-". (5) entry_fee: ONLY สรุปค่าธรรมเนียมและบริการ or an explicit ค่าธรรมเนียมแรกเข้า row—NEVER monthly package prices (e.g. "699 THB 24 Months", "599 บาท"). (6) sign: ONLY a physical AIS Fibre sign/board mounted on site—NEVER app logos or cardboard router boxes.',
+  'Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or ••••) appear: (1) handwritten Wi-Fi name (e.g. ชื่อ: ...) and password (e.g. รหัส: ...) on the front of a cardboard router box (photographed directly or inside the เพิ่มรูปภาพ -> รูปถ่ายผู้ใช้บริการ preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi.',
   'Use l2 for an OUTDOOR fibre distribution/splitter point—most commonly an opened BLACK L2 plastic splitter box/enclosure (typically with a white splitter block inside, blue SC ports/adapters, and yellow/blue/black fibre pigtails directly behind or beside the meter, even when zoomed in so no pole or sky is visible) or an outdoor box on a utility pole/outside cables. Use l3 for the L3 enclosure with an explicit L3 sticker/name (read l3Name from the printed L3 identifier; never classify a green SC/APC connector on a meter as L3 unless an L3 enclosure/sticker name is shown). A cabinet is evidence even without a value.',
   'L2 reading rule: whenever ANY photo shows a handheld optical power meter / Mini-OTDR / TriBrer, ALWAYS set l2Location by inspecting what is directly behind/around the meter: set l2Location="indoor" whenever ANY indoor background cue is visible (tiled/cement/wood floor, house wall, table, furniture, wall plug/outlet, white indoor ATB box, ONU/router, curtains, or doors) without an outdoor black L2 splitter box—do NOT read l2Dbm (set l2Dbm=null) and do NOT include "l2" in categories; set l2Location="outdoor_pole" whenever the background shows the BLACK L2 splitter enclosure/box (opened black plastic case, white splitter insert with blue SC ports/connectors, coiled yellow/blue/black fibre pigtails—even on close-up shots with foliage/grass/ground below and no utility pole or sky visible) OR outdoors on a utility pole / overhead power & fibre cables; set l2Location="unknown" if no background location can be determined. Read l2Dbm ONLY when l2Location="outdoor_pole" (read ONLY the large main negative dBm number like -22.50 dBm or -17.19 dBm with minus sign and decimals; never read 0.00 dBm REF, uW/mW, wavelength, date/time, battery, or Timemark elevation/coordinates). Set l2Location=null if no optical meter is shown. Only read l3Dbm as a negative dBm value from a meter clearly measuring at the L3 enclosure (with L3 name).',
   'Use cable for BOTH confirmed approved-distance formats: (1) work history ประวัติการทำงาน -> ระยะทาง tab: read fibreNumber from Fibre No. (and orderNo if shown), set approved=true, and read cableMeters strictly from ระยะที่ได้รับการอนุมัติ (e.g. 110 from "110 meter")—never from ระยะเดินจริง, ระยะ Google เดินจริง, ระยะใช้จริง, ระยะ Google ใช้จริง, or ระยะขออนุมัติ; also recognize ระยะสายที่อนุมัติ / ระยะสายที่ได้รับอนุมัติ or explicit คำขออนุมัติ screens unless rejected or pending (ไม่อนุมัติ / ปฏิเสธ / รออนุมัติ / รอพิจารณา); (2) the in-app แจ้งเตือน popup dialog (on the เพิ่มเติม screen) saying "FibreId:<number> ได้รับการอนุมัติ ที่ ระยะ: <meters> เมตร โดย ระบบ": always include "cable" in categories, read fibreNumber from FibreId:, read cableMeters from ระยะ: (e.g. 110 from "110.0 เมตร"), and set approved=true. Read numeric meters only; ignore OTDR/Google map distances.',
@@ -406,6 +407,28 @@ export function normalizeGeminiFinding(finding: GeminiFinding): GeminiFinding {
   const accessNumber = cleanNonField(finding.accessNumber);
   const jobNon = cleanNonField(finding.jobNon);
   const nonCode = cleanNonField(finding.nonCode);
+  const cableMeters = normalizeNonNegativeNumber(finding.cableMeters);
+  const entryFee = finding.entryFee === undefined ? undefined : normalizeNonNegativeNumber(finding.entryFee);
+  const serials = deduplicateSerials(finding.serials);
+
+  // Deterministic contradiction guards against recurring cross-model false positives
+  if (cableMeters === null && finding.approved === null) {
+    categories = categories.filter(cat => cat !== 'cable');
+  }
+  if ((entryFee === null || entryFee === undefined) && (categories.includes('job_details') || categories.includes('cable'))) {
+    categories = categories.filter(cat => cat !== 'entry_fee');
+  }
+  if (nonCode === null && (categories.includes('job_details') || categories.includes('entry_fee') || categories.includes('cable'))) {
+    categories = categories.filter(cat => cat !== 'non');
+  }
+  if (
+    categories.includes('job_details')
+    && !categories.includes('equipment')
+    && !serials.some(s => s.device === 'playbox')
+  ) {
+    categories = categories.filter(cat => cat !== 'playbox_present');
+  }
+  if (!categories.length) categories = ['other'];
 
   return {
     ...finding,
@@ -418,10 +441,10 @@ export function normalizeGeminiFinding(finding: GeminiFinding): GeminiFinding {
     fibreNumber: cleanCodeString(finding.fibreNumber),
     l2Dbm,
     l3Dbm,
-    cableMeters: normalizeNonNegativeNumber(finding.cableMeters),
-    entryFee: finding.entryFee === undefined ? undefined : normalizeNonNegativeNumber(finding.entryFee),
+    cableMeters,
+    entryFee,
     installDate: normalizeInstallDate(finding.installDate),
-    serials: deduplicateSerials(finding.serials),
+    serials,
   };
 }
 
@@ -437,8 +460,9 @@ export async function analyzeGeminiImages(
     throw new GeminiError('รูปหลักฐานมีขนาดรวมเกินกำหนด');
   }
   const parts = [{ text: instructions }, ...images.flatMap(image => [
-    { text: 'Image slot ' + image.slot + '.' },
+    { text: `[START IMAGE SLOT ${image.slot} OF ${images.length}]` },
     { inlineData: { mimeType: image.mime, data: image.bytes.toString('base64') } },
+    { text: `[END IMAGE SLOT ${image.slot}]` },
   ])];
   const strictSingle = options?.strictSingleModel === true;
   const candidates = strictSingle
@@ -736,7 +760,7 @@ export async function mapExcelColumnsWithGemini(
       },
     ).catch(() => null);
     if (!response?.ok) {
-      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      if (response?.status === 429) markRateLimited(candidate);
       if (response?.status === 404) modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
       await response?.body?.cancel().catch(() => {});
       continue;

@@ -30,6 +30,7 @@ function signBody(body, secret) {
 const lineMod = loadTsModule('line.ts');
 const lineAccessMod = loadTsModule('line-access.ts');
 const geminiMod = loadTsModule('gemini.ts');
+const aiReviewMod = loadTsModule('ai-review.ts');
 
 test('LINE webhook join event discovers group with fallback name without auto-activating', async () => {
   const secret = 'test-channel-secret-123';
@@ -565,6 +566,133 @@ test('analyzeGeminiImages throws immediately on HTTP 401 without rotating and re
   assert.equal(bodies.length, 2);
   assert.ok(bodies[0].thinkingConfig);
   assert.equal(bodies[1].thinkingConfig, undefined);
+});
+
+test('normalizeGeminiFinding strips recurring false-positive categories while keeping valid evidence', () => {
+  const base = {
+    slot: 1,
+    quality: 'clear',
+    confidence: 0.9,
+    reviewReason: null,
+    nonCode: null,
+    l2Location: null,
+    l2Dbm: null,
+    l3Dbm: null,
+    approved: null,
+    cableMeters: null,
+    entryFee: null,
+    serials: [],
+    orderNo: 'P2612231029175484',
+    accessNumber: '8801234567',
+    jobNon: '8801234567',
+  };
+
+  // cable without meters/approved -> stripped to ['other']
+  const cableFp = geminiMod.normalizeGeminiFinding({ ...base, categories: ['cable'] });
+  assert.deepEqual(cableFp.categories, ['other']);
+
+  // job_details falsely tagged with non, playbox_present, entry_fee -> stripped cleanly
+  const jobFp = geminiMod.normalizeGeminiFinding({
+    ...base,
+    categories: ['job_details', 'non', 'playbox_present', 'entry_fee'],
+  });
+  assert.deepEqual(jobFp.categories, ['job_details']);
+
+  // Valid findings preserved
+  const validCable = geminiMod.normalizeGeminiFinding({ ...base, categories: ['cable'], cableMeters: 110, approved: true });
+  assert.deepEqual(validCable.categories, ['cable']);
+
+  const validNon = geminiMod.normalizeGeminiFinding({ ...base, categories: ['non'], nonCode: '8801234567' });
+  assert.deepEqual(validNon.categories, ['non']);
+
+  const validEntryFee = geminiMod.normalizeGeminiFinding({ ...base, categories: ['job_details', 'entry_fee'], entryFee: 800 });
+  assert.deepEqual(validEntryFee.categories, ['job_details', 'entry_fee']);
+
+  const validPlaybox = geminiMod.normalizeGeminiFinding({
+    ...base,
+    categories: ['job_details', 'playbox_present'],
+    serials: [{ device: 'playbox', value: 'PB123456' }],
+  });
+  assert.deepEqual(validPlaybox.categories, ['job_details', 'playbox_present']);
+});
+
+test('summarizeGemini ranks matching clear photos first in evidenceIds across non, l2, equipment, cable, and entry_fee', () => {
+  const job = {
+    photoOnly: true,
+    fields: { orderNo: '', accessNumber: '', non: '', onu: '', l3: '', cable: '' },
+    photoUploadIncomplete: false,
+  };
+  const evidence = [
+    { id: 'ev-non-blurry', category: 'auto', state: 'ready', filename: '1.jpg', checksum: 'c1', fileId: 'f1', mime: 'image/jpeg' },
+    { id: 'ev-non-clear', category: 'auto', state: 'ready', filename: '2.jpg', checksum: 'c2', fileId: 'f2', mime: 'image/jpeg' },
+    { id: 'ev-l2-unknown', category: 'auto', state: 'ready', filename: '3.jpg', checksum: 'c3', fileId: 'f3', mime: 'image/jpeg' },
+    { id: 'ev-l2-match', category: 'auto', state: 'ready', filename: '4.jpg', checksum: 'c4', fileId: 'f4', mime: 'image/jpeg' },
+    { id: 'ev-eq-empty', category: 'auto', state: 'ready', filename: '5.jpg', checksum: 'c5', fileId: 'f5', mime: 'image/jpeg' },
+    { id: 'ev-eq-serials', category: 'auto', state: 'ready', filename: '6.jpg', checksum: 'c6', fileId: 'f6', mime: 'image/jpeg' },
+    { id: 'ev-cable-partial', category: 'auto', state: 'ready', filename: '7.jpg', checksum: 'c7', fileId: 'f7', mime: 'image/jpeg' },
+    { id: 'ev-cable-match', category: 'auto', state: 'ready', filename: '8.jpg', checksum: 'c8', fileId: 'f8', mime: 'image/jpeg' },
+    { id: 'ev-fee-other', category: 'auto', state: 'ready', filename: '9.jpg', checksum: 'c9', fileId: 'f9', mime: 'image/jpeg' },
+    { id: 'ev-fee-match', category: 'auto', state: 'ready', filename: '10.jpg', checksum: 'c10', fileId: 'f10', mime: 'image/jpeg' },
+  ];
+  const baseFinding = {
+    nonCode: null, l2Location: null, l2Dbm: null, l3Dbm: null, approved: null, cableMeters: null, entryFee: null, serials: [],
+  };
+  const findings = [
+    { ...baseFinding, slot: 1, quality: 'blurry', confidence: 0.4, categories: ['non'], nonCode: '8800000000' },
+    { ...baseFinding, slot: 2, quality: 'clear', confidence: 0.96, categories: ['non'], nonCode: '8801234567' },
+    { ...baseFinding, slot: 3, quality: 'blurry', confidence: 0.5, categories: ['l2'], l2Location: 'unknown', l2Dbm: -24.0 },
+    { ...baseFinding, slot: 4, quality: 'clear', confidence: 0.95, categories: ['l2'], l2Location: 'outdoor_pole', l2Dbm: -18.5 },
+    { ...baseFinding, slot: 5, quality: 'clear', confidence: 0.9, categories: ['equipment'], serials: [] },
+    { ...baseFinding, slot: 6, quality: 'clear', confidence: 0.92, categories: ['equipment'], serials: [{ device: 'onu', value: 'HWTC12345678' }] },
+    { ...baseFinding, slot: 7, quality: 'blurry', confidence: 0.5, categories: ['cable'], cableMeters: 50, approved: true },
+    { ...baseFinding, slot: 8, quality: 'clear', confidence: 0.95, categories: ['cable'], cableMeters: 110, approved: true },
+    { ...baseFinding, slot: 9, quality: 'blurry', confidence: 0.5, categories: ['entry_fee'], entryFee: 0 },
+    { ...baseFinding, slot: 10, quality: 'clear', confidence: 0.96, categories: ['entry_fee'], entryFee: 800 },
+  ];
+
+  const review = aiReviewMod.summarizeGemini(job, evidence, findings);
+  const byCat = Object.fromEntries(review.checks.map((c) => [c.category, c]));
+  assert.equal(byCat.non.evidenceIds[0], 'ev-non-clear');
+  assert.equal(byCat.l2.evidenceIds[0], 'ev-l2-match');
+  assert.equal(byCat.equipment.evidenceIds[0], 'ev-eq-serials');
+  assert.equal(byCat.cable.evidenceIds[0], 'ev-cable-match');
+  assert.equal(byCat.entry_fee.evidenceIds[0], 'ev-fee-match');
+});
+
+test('analyzeGeminiImages wraps every image with [START IMAGE SLOT k OF N] and [END IMAGE SLOT k] markers', async () => {
+  geminiMod.resetModelHealthCache();
+  let sentParts = null;
+  const twoImages = [
+    { slot: 1, mime: 'image/jpeg', bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) },
+    { slot: 2, mime: 'image/jpeg', bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) },
+  ];
+  const twoBody = JSON.stringify({
+    candidates: [{
+      finishReason: 'STOP',
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            images: [1, 2].map((slot) => ({
+              slot, quality: 'clear', confidence: 0.95, reviewReason: null, categories: ['other'],
+              nonCode: null, l2Location: null, l2Dbm: null, l3Dbm: null, approved: null,
+              cableMeters: null, entryFee: null, serials: [],
+            })),
+          }),
+        }],
+      },
+    }],
+  });
+
+  await geminiMod.analyzeGeminiImages('AIzaTest', 'gemini-2.5-flash', twoImages, async (_url, init) => {
+    sentParts = JSON.parse(init.body).contents[0].parts;
+    return new Response(twoBody, { status: 200 });
+  }, 15_000, ['gemini-2.5-flash']);
+
+  const texts = sentParts.filter((p) => typeof p.text === 'string').map((p) => p.text);
+  assert.ok(texts.includes('[START IMAGE SLOT 1 OF 2]'));
+  assert.ok(texts.includes('[END IMAGE SLOT 1]'));
+  assert.ok(texts.includes('[START IMAGE SLOT 2 OF 2]'));
+  assert.ok(texts.includes('[END IMAGE SLOT 2]'));
 });
 
 test('auto-promotes lastHealthyModel to front of rotation and clears cooldown on recovery', async () => {

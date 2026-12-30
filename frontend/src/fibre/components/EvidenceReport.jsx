@@ -17,6 +17,7 @@ function formatLogTime(iso) {
 export function EvidenceReport({
   review,
   logs,
+  pictures = [],
   enabled,
   pending,
   retry,
@@ -25,13 +26,18 @@ export function EvidenceReport({
   openPicture,
 }) {
   const recentLogs = logs?.length ? [...logs].reverse() : [];
+  const photoNumberById = new Map(pictures.map((photo, index) => [photo.id, index + 1]));
   return (
     <section className="panel ai-report" aria-labelledby="ai-report-heading">
       <div className="section-heading ai-report-heading">
         <span className="section-icon"><Bot size={21} aria-hidden="true" /></span>
         <div>
           <h2 id="ai-report-heading">ผลตรวจจาก AI</h2>
-          {review?.state === 'complete' && <p>ตรวจแล้ว {review.imageCount ?? 0} รูป</p>}
+          {review?.state === 'complete' && (
+            <p className="tabular-nums">
+              ตรวจแล้ว {review.imageCount ?? 0} รูป{review.model ? ` · โมเดล ${review.model}` : ''}
+            </p>
+          )}
         </div>
         {enabled && !pending && (
           <div className="ai-report-actions">
@@ -84,14 +90,27 @@ export function EvidenceReport({
                   {CHECK_STATUS_LABELS[check.status] || check.status}
                 </span>
                 <span>{check.summary}</span>
-                {check.evidenceIds?.[0] && (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    onClick={() => openPicture(check.evidenceIds[0])}
-                  >
-                    ดูรูป
-                  </button>
+                {check.evidenceIds?.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`รูปที่ตรงกับ ${GEMINI_LABELS[check.category] || check.category}`}>
+                    {check.evidenceIds.slice(0, 3).map((evidenceId) => {
+                      const slotNo = photoNumberById.get(evidenceId);
+                      return (
+                        <button
+                          key={evidenceId}
+                          type="button"
+                          className="button secondary small tabular-nums"
+                          onClick={() => openPicture(evidenceId)}
+                        >
+                          {slotNo ? `รูปที่ ${slotNo}` : 'ดูรูป'}
+                        </button>
+                      );
+                    })}
+                    {check.evidenceIds.length > 3 && (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        +{check.evidenceIds.length - 3} รูป
+                      </span>
+                    )}
+                  </div>
                 )}
               </li>
             ))}

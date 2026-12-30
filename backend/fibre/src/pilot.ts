@@ -32,8 +32,8 @@ const activeBatch = (data: RegistryData) => data.batches.find(batch => batch.rea
 
 const GEMINI_JOB_LEASE_MS = 180_000;
 const PHOTO_READ_CONCURRENCY = 3;
-const GEMINI_BATCH_SIZE = 5;
-const GEMINI_BATCH_CONCURRENCY = 3;
+const GEMINI_BATCH_SIZE = 3;
+const GEMINI_BATCH_CONCURRENCY = 4;
 
 function positiveInt(value: string | undefined, fallback: number, max: number) {
   const parsed = Number(value);

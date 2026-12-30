@@ -39426,6 +39426,16 @@ function summarizeGemini(job, evidence, findings) {
     }
     if (photoData.fields.l3) suggestions.AD = photoData.fields.l3;
   }
+  const rankEvidencePhotos = (items, bonusScore = () => 0) => {
+    const seen = /* @__PURE__ */ new Set();
+    const unique = [];
+    for (const item of items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      unique.push(item);
+    }
+    return unique.sort((a, b) => bonusScore(b) - bonusScore(a) || (isAuthoritativePhoto(b) ? 1 : 0) - (isAuthoritativePhoto(a) ? 1 : 0) || photoWeight(b) - photoWeight(a) || a.categories.length - b.categories.length);
+  };
   const add = (category, status, summary, used = []) => {
     checks.push({ category, status, summary, evidenceIds: used.map((photo) => photo.id) });
   };
@@ -39453,10 +39463,17 @@ function summarizeGemini(job, evidence, findings) {
         };
       });
       const deviceRes = resolveValues(weightedDeviceNons, (v) => v, note ? /* @__PURE__ */ new Set([note]) : void 0);
-      if (deviceRes.value && note && deviceRes.value !== note) add(category, "different", "\u0E1E\u0E1A NON " + deviceRes.value + " \u0E15\u0E48\u0E32\u0E07\u0E08\u0E32\u0E01\u0E40\u0E25\u0E02 NON \u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19", copies);
-      else add(category, "verified", deviceRes.value ? "\u0E1E\u0E1A NON " + deviceRes.value : "\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E01\u0E33\u0E01\u0E31\u0E1A NON \u0E43\u0E19\u0E23\u0E39\u0E1B", copies);
+      const rankedNon = rankEvidencePhotos(copies, (photo) => {
+        const code = cleanCode(photo.finding?.nonCode);
+        if (!code) return 0;
+        if (deviceRes.value && code === deviceRes.value) return 2;
+        return 1;
+      });
+      if (deviceRes.value && note && deviceRes.value !== note) add(category, "different", "\u0E1E\u0E1A NON " + deviceRes.value + " \u0E15\u0E48\u0E32\u0E07\u0E08\u0E32\u0E01\u0E40\u0E25\u0E02 NON \u0E02\u0E2D\u0E07\u0E07\u0E32\u0E19", rankedNon);
+      else add(category, "verified", deviceRes.value ? "\u0E1E\u0E1A NON " + deviceRes.value : "\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E01\u0E33\u0E01\u0E31\u0E1A NON \u0E43\u0E19\u0E23\u0E39\u0E1B", rankedNon);
     } else {
-      add(category, "verified", "\u0E1E\u0E1A" + GEMINI_LABELS[category], copies);
+      const rankedCopies = rankEvidencePhotos(copies, (photo) => !photo.categories.includes("unknown") && photo.finding?.quality === "clear" ? 1 : 0);
+      add(category, "verified", "\u0E1E\u0E1A" + GEMINI_LABELS[category], rankedCopies);
     }
   }
   const l3Photos = photosFor("l3");
@@ -39487,9 +39504,15 @@ function summarizeGemini(job, evidence, findings) {
     const outdoorEntries = category === "l2" && !useUnnamedL3AsL2 ? candidateEntries.filter(({ photo }) => photo.finding?.l2Location === "outdoor_pole") : [];
     const rawEntries = outdoorEntries.length ? outdoorEntries : candidateEntries;
     const values = distinct(rawEntries.map((entry) => entry.value));
+    const rankOptical = (items, chosen) => rankEvidencePhotos(items, (photo) => {
+      const val = photo.finding?.[field];
+      if (chosen !== void 0 && val === chosen) return 2;
+      if (category === "l2" && photo.finding?.l2Location === "outdoor_pole") return 1;
+      return 0;
+    });
     if (values.length === 1) {
       suggestions[column] = values[0];
-      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + values[0] + " dBm", rawEntries.map((entry) => entry.photo));
+      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + values[0] + " dBm", rankOptical(rawEntries.map((entry) => entry.photo), values[0]));
     } else if (values.length > 1) {
       const normalEntries = rawEntries.filter((entry) => entry.value >= -35 && entry.value <= -5);
       const pool = normalEntries.length ? normalEntries : rawEntries;
@@ -39506,14 +39529,14 @@ function summarizeGemini(job, evidence, findings) {
         reviewFlags.push(msg);
         if (photoData) photoData.conflicts.push(msg);
       }
-      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + numericRes.value + " dBm", rawEntries.map((entry) => entry.photo));
+      add(category, "read", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E44\u0E14\u0E49 " + numericRes.value + " dBm", rankOptical(rawEntries.map((entry) => entry.photo), numericRes.value));
     } else {
       const noMeter = photoData && activeCopies.every((photo) => photo.finding?.[field] == null && !photo.categories.includes("unknown"));
       add(
         category,
         noMeter ? "missing" : "uncertain",
         noMeter ? "\u0E1E\u0E1A\u0E23\u0E39\u0E1B\u0E08\u0E38\u0E14\u0E27\u0E31\u0E14 \u0E41\u0E15\u0E48\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E04\u0E48\u0E32\u0E17\u0E35\u0E48\u0E27\u0E31\u0E14" : "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32 dBm \u0E08\u0E32\u0E01\u0E23\u0E39\u0E1B\u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14",
-        activeCopies
+        rankOptical(activeCopies)
       );
     }
   }
@@ -39523,7 +39546,14 @@ function summarizeGemini(job, evidence, findings) {
     const approved = summarizeCable(
       job.fields.cable,
       cable,
-      (status, summary, used = cable) => add("cable", status, summary, used),
+      (status, summary, used = cable, matchedMeters) => {
+        const rankedCable = rankEvidencePhotos(used, (photo) => {
+          if (matchedMeters !== void 0 && photo.finding?.cableMeters === matchedMeters && photo.finding?.approved === true) return 2;
+          if (photo.finding?.cableMeters != null) return 1;
+          return 0;
+        });
+        add("cable", status, summary, rankedCable);
+      },
       cableConflictRef
     );
     if (cableConflictRef.conflict) {
@@ -39549,10 +39579,14 @@ function summarizeGemini(job, evidence, findings) {
       reviewFlags.push(msg);
       if (photoData) photoData.conflicts.push(msg);
     }
-    const used = pool.filter((entry) => entry.value === chosenFee).map((entry) => entry.photo);
-    add("entry_fee", "read", chosenFee === 0 ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 (0 \u0E1A\u0E32\u0E17)" : `\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 ${chosenFee} \u0E1A\u0E32\u0E17`, used);
+    const rankedFee = rankEvidencePhotos(entryFeePhotos, (photo) => {
+      if (photo.finding?.entryFee === chosenFee) return 2;
+      if (photo.categories.includes("entry_fee")) return 1;
+      return 0;
+    });
+    add("entry_fee", "read", chosenFee === 0 ? "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 (0 \u0E1A\u0E32\u0E17)" : `\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 ${chosenFee} \u0E1A\u0E32\u0E17`, rankedFee);
   } else if (photosFor("entry_fee").length) {
-    add("entry_fee", "uncertain", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32\u0E08\u0E32\u0E01\u0E23\u0E39\u0E1B\u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14", photosFor("entry_fee"));
+    add("entry_fee", "uncertain", "\u0E2D\u0E48\u0E32\u0E19\u0E04\u0E48\u0E32\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32\u0E08\u0E32\u0E01\u0E23\u0E39\u0E1B\u0E44\u0E21\u0E48\u0E0A\u0E31\u0E14", rankEvidencePhotos(photosFor("entry_fee"), (photo) => photo.categories.includes("entry_fee") ? 1 : 0));
   }
   const equipment = photos.filter((photo) => photo.categories.includes("equipment") || (photo.finding?.serials?.length ?? 0) > 0);
   if (equipment.length) {
@@ -39673,11 +39707,15 @@ function summarizeGemini(job, evidence, findings) {
         }
       }
     }
+    const rankedEquipment = rankEvidencePhotos(equipment, (photo) => {
+      const count = photo.finding?.serials?.length ?? 0;
+      return count > 0 ? 2 + Math.min(count, 5) * 0.1 : 0;
+    });
     add(
       "equipment",
       !messages.length ? "uncertain" : "read",
       messages.join(" \xB7 ") || "\u0E22\u0E31\u0E07\u0E2D\u0E48\u0E32\u0E19\u0E40\u0E25\u0E02\u0E40\u0E04\u0E23\u0E37\u0E48\u0E2D\u0E07\u0E08\u0E32\u0E01\u0E23\u0E39\u0E1B\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49",
-      equipment
+      rankedEquipment
     );
   }
   if (photoData && suggestions.AI) suggestions.O = 1;
@@ -39749,15 +39787,15 @@ function summarizeCable(recordedDistance, photos, add, conflictOut) {
   if (approvedLimit !== void 0) {
     const used = usedSource.filter((item) => item.value === approvedLimit).map((item) => item.photo);
     if (actual2 !== null) {
-      add(actual2 <= approvedLimit ? "verified" : "different", "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 " + approvedLimit + " \u0E40\u0E21\u0E15\u0E23 \xB7 \u0E23\u0E30\u0E22\u0E30\u0E08\u0E23\u0E34\u0E07 " + actual2 + " \u0E40\u0E21\u0E15\u0E23" + (actual2 > approvedLimit ? " \u0E40\u0E01\u0E34\u0E19\u0E23\u0E30\u0E22\u0E30\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34" : " \u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E23\u0E30\u0E22\u0E30\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34"), used);
+      add(actual2 <= approvedLimit ? "verified" : "different", "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 " + approvedLimit + " \u0E40\u0E21\u0E15\u0E23 \xB7 \u0E23\u0E30\u0E22\u0E30\u0E08\u0E23\u0E34\u0E07 " + actual2 + " \u0E40\u0E21\u0E15\u0E23" + (actual2 > approvedLimit ? " \u0E40\u0E01\u0E34\u0E19\u0E23\u0E30\u0E22\u0E30\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34" : " \u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E23\u0E30\u0E22\u0E30\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34"), used, approvedLimit);
     } else {
-      add("read", "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 " + approvedLimit + " \u0E40\u0E21\u0E15\u0E23", used);
+      add("read", "\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 " + approvedLimit + " \u0E40\u0E21\u0E15\u0E23", used, approvedLimit);
     }
     return approvedLimit;
   } else if (measured.length) {
     const bestDistance = pickBestDistance(measured);
     const used = measured.filter((item) => item.value === bestDistance).map((item) => item.photo);
-    add("read", "\u0E2D\u0E48\u0E32\u0E19\u0E23\u0E30\u0E22\u0E30\u0E44\u0E14\u0E49 " + bestDistance + " \u0E40\u0E21\u0E15\u0E23", used);
+    add("read", "\u0E2D\u0E48\u0E32\u0E19\u0E23\u0E30\u0E22\u0E30\u0E44\u0E14\u0E49 " + bestDistance + " \u0E40\u0E21\u0E15\u0E23", used, bestDistance);
   } else if (approvals.includes(true)) {
     add("read", "\u0E1E\u0E1A\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \u0E41\u0E15\u0E48\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E30\u0E22\u0E30\u0E17\u0E35\u0E48\u0E2D\u0E48\u0E32\u0E19\u0E44\u0E14\u0E49");
   } else {
@@ -39898,12 +39936,13 @@ var { $schema: _draft, ...responseJsonSchema } = external_exports.toJSONSchema(r
   }
 });
 var instructions = [
-  "Classify fibre job photos independently. Return exactly one object per numbered slot. A photo can show several kinds of evidence. Never transfer a field from one image to another.",
+  "Classify fibre job photos independently. Each image is wrapped strictly between [START IMAGE SLOT k OF N] and [END IMAGE SLOT k]. Classify ONLY what is literally visible inside slot k\u2014never bleed categories, numbers, or labels from neighboring slots. Return exactly one object per numbered slot. A photo can show several kinds of evidence.",
   "PRECISION RULE: All photos in this request belong to the SAME single installation job. Inspect every digit and letter character-by-character for orderNo, accessNumber/jobNon, fibreNumber, nonCode, and serials\u2014distinguish 0/O, 1/I/l, 5/S, 8/B, 2/Z, and 6/G carefully and preserve full length without truncation. Extract every legible labeled field thoroughly from high-contrast digital app screens (\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E07\u0E32\u0E19, \u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25, \u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E17\u0E33\u0E07\u0E32\u0E19 -> \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07, \u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 popups) as well as physical stickers and optical meters. On optical meters, read the exact negative dBm decimal (e.g. -17.19, -22.50).",
   'IMPORTANT: If a photo is a LINE chat screenshot whose chat header/title at the top says "LineBot" (or "Line Bot" / "LINE Bot"), DO NOT read or extract any job data from it\u2014classify it strictly as ["other"] and set all extracted fields to null (and serials to []).',
   'Use job_details for the job details or customer tab in the work app. Read orderNo only from an explicit Order No. label (never TT No., Fibre No., ActivationID, Order Type, or Access Number 880.../888...). Exact AIS Fibre Order No. format: uppercase "P" followed by EXACTLY 16 digits (YYMMDD + 10 digits = 17 characters total, e.g. P2612231029175484). Read EVERY digit from left to right without truncating or dropping the leading "P", and carefully distinguish 0/O, 1/I/l, 5/S, 8/B, 6/G, and 2/Z. Read ttNo only from an explicit TT No. label if present; accessNumber and jobNon are the exact same identifier\u2014read them digit-by-digit without spaces from Access Number, Internet No., \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15, or a job NON label, and set both fields to that same number. Read customerName strictly from \u0E0A\u0E37\u0E48\u0E2D\u0E25\u0E39\u0E01\u0E04\u0E49\u0E32, never the reporter or diagonal background watermarks (such as HL_<name> / <English name> / DD/MM/YYYY). Read mainPackage strictly from \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2B\u0E25\u0E31\u0E01 (keeping all wrapped lines, never from Playbox content or \u0E41\u0E1E\u0E47\u0E01\u0E40\u0E01\u0E08\u0E2A\u0E48\u0E27\u0E19\u0E25\u0E14). installDate is YYYY-MM-DD only when shown as the actual installation date or a field check-in timestamp; never use a screenshot watermark date (e.g. HL_.../DD/MM/YYYY) or the scheduled appointment slot (e.g. DD-MM-YYYY | HH:MM - HH:MM next to \u0E07\u0E32\u0E19\u0E15\u0E34\u0E14\u0E15\u0E31\u0E49\u0E07), and set installDate to null on job_details if only an appointment date or watermark date appears.',
   "Read orderType from Order Type, or from the Order No. label only if its value is MA, Change Home Device, or New Connection. These three names are order types; never put them in orderNo. \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15, Internet No., Access Number, and NON (\u0E40\u0E25\u0E02 NON) are the exact same number. Preserve leading zeroes and omit spaces in codes.",
-  "Use checkin for a photo showing a technician checking in at the job site (e.g. a selfie with a worker in work gear and an on-site time/location stamp) or a successful check-in screen. Use non for a physical sticker on a router with a recognizable NON, Internet No., or \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15 field; AIS Fibre NON/Internet No. is typically a 10-digit number starting with 880 or 888 (never read phone numbers, S/N, or MAC as nonCode), and set nonCode only when every digit is clearly legible. Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or \u2022\u2022\u2022\u2022) appear: (1) handwritten Wi-Fi name (e.g. \u0E0A\u0E37\u0E48\u0E2D: ...) and password (e.g. \u0E23\u0E2B\u0E31\u0E2A: ...) on the front of a cardboard router box (photographed directly or inside the \u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E39\u0E1B\u0E20\u0E32\u0E1E -> \u0E23\u0E39\u0E1B\u0E16\u0E48\u0E32\u0E22\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23 preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi. Use sign for a physical AIS Fibre advertising sign mounted on site, not for a logo overlay. Use playbox_present only for a visible AIS Playbox or a Playbox entry in the installed-device screen.",
+  'STRICT NEGATIVE RULES (never misclassify): (1) checkin: ONLY a technician on-site selfie/work gear or a check-in confirmation screen\u2014NEVER equipment close-ups with Timemark GPS watermarks. (2) non: ONLY a physical router/device sticker or handwritten NON written on equipment/box with a recognizable NON, Internet No., or \u0E2B\u0E21\u0E32\u0E22\u0E40\u0E25\u0E02\u0E2D\u0E34\u0E19\u0E40\u0E17\u0E2D\u0E23\u0E4C\u0E40\u0E19\u0E47\u0E15 field (10 digits starting with 880 or 888; never phone numbers, S/N, or MAC)\u2014NEVER digital app screens (\u0E23\u0E32\u0E22\u0E25\u0E30\u0E40\u0E2D\u0E35\u0E22\u0E14\u0E07\u0E32\u0E19, \u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25, \u0E2A\u0E23\u0E38\u0E1B\u0E04\u0E48\u0E32\u0E18\u0E23\u0E23\u0E21\u0E40\u0E19\u0E35\u0E22\u0E21). (3) cable: ONLY digital approval screens (\u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E17\u0E33\u0E07\u0E32\u0E19 -> \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07 or \u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 popup saying "\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \u0E17\u0E35\u0E48 \u0E23\u0E30\u0E22\u0E30: ... \u0E40\u0E21\u0E15\u0E23")\u2014NEVER physical coiled fibre cables, poles, or drop-wires. (4) playbox_present: ONLY a visible physical AIS Playbox device/box OR Playbox listed under \u0E2D\u0E38\u0E1B\u0E01\u0E23\u0E13\u0E4C\u0E17\u0E35\u0E48\u0E2A\u0E48\u0E07\u0E21\u0E2D\u0E1A / installed devices\u2014NEVER tag playbox_present when a job_details screen merely shows "Playbox content: N/A" or "-". (5) entry_fee: ONLY \u0E2A\u0E23\u0E38\u0E1B\u0E04\u0E48\u0E32\u0E18\u0E23\u0E23\u0E21\u0E40\u0E19\u0E35\u0E22\u0E21\u0E41\u0E25\u0E30\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23 or an explicit \u0E04\u0E48\u0E32\u0E18\u0E23\u0E23\u0E21\u0E40\u0E19\u0E35\u0E22\u0E21\u0E41\u0E23\u0E01\u0E40\u0E02\u0E49\u0E32 row\u2014NEVER monthly package prices (e.g. "699 THB 24 Months", "599 \u0E1A\u0E32\u0E17"). (6) sign: ONLY a physical AIS Fibre sign/board mounted on site\u2014NEVER app logos or cardboard router boxes.',
+  "Use wifi ONLY for these two exact formats when both SSID/Wi-Fi name and its actual readable password (not masked with **** or \u2022\u2022\u2022\u2022) appear: (1) handwritten Wi-Fi name (e.g. \u0E0A\u0E37\u0E48\u0E2D: ...) and password (e.g. \u0E23\u0E2B\u0E31\u0E2A: ...) on the front of a cardboard router box (photographed directly or inside the \u0E40\u0E1E\u0E34\u0E48\u0E21\u0E23\u0E39\u0E1B\u0E20\u0E32\u0E1E -> \u0E23\u0E39\u0E1B\u0E16\u0E48\u0E32\u0E22\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E1A\u0E23\u0E34\u0E01\u0E32\u0E23 preview); or (2) a router web configuration page screenshot (e.g. 192.168.1.1 / SSID Configuration Details) displaying both SSID Name and an unmasked WPA PreSharedKey / password. Do NOT classify factory label stickers or other formats as wifi.",
   "Use l2 for an OUTDOOR fibre distribution/splitter point\u2014most commonly an opened BLACK L2 plastic splitter box/enclosure (typically with a white splitter block inside, blue SC ports/adapters, and yellow/blue/black fibre pigtails directly behind or beside the meter, even when zoomed in so no pole or sky is visible) or an outdoor box on a utility pole/outside cables. Use l3 for the L3 enclosure with an explicit L3 sticker/name (read l3Name from the printed L3 identifier; never classify a green SC/APC connector on a meter as L3 unless an L3 enclosure/sticker name is shown). A cabinet is evidence even without a value.",
   'L2 reading rule: whenever ANY photo shows a handheld optical power meter / Mini-OTDR / TriBrer, ALWAYS set l2Location by inspecting what is directly behind/around the meter: set l2Location="indoor" whenever ANY indoor background cue is visible (tiled/cement/wood floor, house wall, table, furniture, wall plug/outlet, white indoor ATB box, ONU/router, curtains, or doors) without an outdoor black L2 splitter box\u2014do NOT read l2Dbm (set l2Dbm=null) and do NOT include "l2" in categories; set l2Location="outdoor_pole" whenever the background shows the BLACK L2 splitter enclosure/box (opened black plastic case, white splitter insert with blue SC ports/connectors, coiled yellow/blue/black fibre pigtails\u2014even on close-up shots with foliage/grass/ground below and no utility pole or sky visible) OR outdoors on a utility pole / overhead power & fibre cables; set l2Location="unknown" if no background location can be determined. Read l2Dbm ONLY when l2Location="outdoor_pole" (read ONLY the large main negative dBm number like -22.50 dBm or -17.19 dBm with minus sign and decimals; never read 0.00 dBm REF, uW/mW, wavelength, date/time, battery, or Timemark elevation/coordinates). Set l2Location=null if no optical meter is shown. Only read l3Dbm as a negative dBm value from a meter clearly measuring at the L3 enclosure (with L3 name).',
   'Use cable for BOTH confirmed approved-distance formats: (1) work history \u0E1B\u0E23\u0E30\u0E27\u0E31\u0E15\u0E34\u0E01\u0E32\u0E23\u0E17\u0E33\u0E07\u0E32\u0E19 -> \u0E23\u0E30\u0E22\u0E30\u0E17\u0E32\u0E07 tab: read fibreNumber from Fibre No. (and orderNo if shown), set approved=true, and read cableMeters strictly from \u0E23\u0E30\u0E22\u0E30\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 (e.g. 110 from "110 meter")\u2014never from \u0E23\u0E30\u0E22\u0E30\u0E40\u0E14\u0E34\u0E19\u0E08\u0E23\u0E34\u0E07, \u0E23\u0E30\u0E22\u0E30 Google \u0E40\u0E14\u0E34\u0E19\u0E08\u0E23\u0E34\u0E07, \u0E23\u0E30\u0E22\u0E30\u0E43\u0E0A\u0E49\u0E08\u0E23\u0E34\u0E07, \u0E23\u0E30\u0E22\u0E30 Google \u0E43\u0E0A\u0E49\u0E08\u0E23\u0E34\u0E07, or \u0E23\u0E30\u0E22\u0E30\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34; also recognize \u0E23\u0E30\u0E22\u0E30\u0E2A\u0E32\u0E22\u0E17\u0E35\u0E48\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 / \u0E23\u0E30\u0E22\u0E30\u0E2A\u0E32\u0E22\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 or explicit \u0E04\u0E33\u0E02\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 screens unless rejected or pending (\u0E44\u0E21\u0E48\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 / \u0E1B\u0E0F\u0E34\u0E40\u0E2A\u0E18 / \u0E23\u0E2D\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 / \u0E23\u0E2D\u0E1E\u0E34\u0E08\u0E32\u0E23\u0E13\u0E32); (2) the in-app \u0E41\u0E08\u0E49\u0E07\u0E40\u0E15\u0E37\u0E2D\u0E19 popup dialog (on the \u0E40\u0E1E\u0E34\u0E48\u0E21\u0E40\u0E15\u0E34\u0E21 screen) saying "FibreId:<number> \u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A\u0E01\u0E32\u0E23\u0E2D\u0E19\u0E38\u0E21\u0E31\u0E15\u0E34 \u0E17\u0E35\u0E48 \u0E23\u0E30\u0E22\u0E30: <meters> \u0E40\u0E21\u0E15\u0E23 \u0E42\u0E14\u0E22 \u0E23\u0E30\u0E1A\u0E1A": always include "cable" in categories, read fibreNumber from FibreId:, read cableMeters from \u0E23\u0E30\u0E22\u0E30: (e.g. 110 from "110.0 \u0E40\u0E21\u0E15\u0E23"), and set approved=true. Read numeric meters only; ignore OTDR/Google map distances.',
@@ -40139,6 +40178,22 @@ function normalizeGeminiFinding(finding) {
   const accessNumber = cleanNonField(finding.accessNumber);
   const jobNon = cleanNonField(finding.jobNon);
   const nonCode = cleanNonField(finding.nonCode);
+  const cableMeters = normalizeNonNegativeNumber(finding.cableMeters);
+  const entryFee = finding.entryFee === void 0 ? void 0 : normalizeNonNegativeNumber(finding.entryFee);
+  const serials = deduplicateSerials(finding.serials);
+  if (cableMeters === null && finding.approved === null) {
+    categories = categories.filter((cat) => cat !== "cable");
+  }
+  if ((entryFee === null || entryFee === void 0) && (categories.includes("job_details") || categories.includes("cable"))) {
+    categories = categories.filter((cat) => cat !== "entry_fee");
+  }
+  if (nonCode === null && (categories.includes("job_details") || categories.includes("entry_fee") || categories.includes("cable"))) {
+    categories = categories.filter((cat) => cat !== "non");
+  }
+  if (categories.includes("job_details") && !categories.includes("equipment") && !serials.some((s) => s.device === "playbox")) {
+    categories = categories.filter((cat) => cat !== "playbox_present");
+  }
+  if (!categories.length) categories = ["other"];
   return {
     ...finding,
     categories,
@@ -40150,10 +40205,10 @@ function normalizeGeminiFinding(finding) {
     fibreNumber: cleanCodeString(finding.fibreNumber),
     l2Dbm,
     l3Dbm,
-    cableMeters: normalizeNonNegativeNumber(finding.cableMeters),
-    entryFee: finding.entryFee === void 0 ? void 0 : normalizeNonNegativeNumber(finding.entryFee),
+    cableMeters,
+    entryFee,
     installDate: normalizeInstallDate(finding.installDate),
-    serials: deduplicateSerials(finding.serials)
+    serials
   };
 }
 async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeoutMs = 95e3, customModels, options) {
@@ -40163,8 +40218,9 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
     throw new GeminiError("\u0E23\u0E39\u0E1B\u0E2B\u0E25\u0E31\u0E01\u0E10\u0E32\u0E19\u0E21\u0E35\u0E02\u0E19\u0E32\u0E14\u0E23\u0E27\u0E21\u0E40\u0E01\u0E34\u0E19\u0E01\u0E33\u0E2B\u0E19\u0E14");
   }
   const parts = [{ text: instructions }, ...images.flatMap((image) => [
-    { text: "Image slot " + image.slot + "." },
-    { inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } }
+    { text: `[START IMAGE SLOT ${image.slot} OF ${images.length}]` },
+    { inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } },
+    { text: `[END IMAGE SLOT ${image.slot}]` }
   ])];
   const strictSingle = options?.strictSingleModel === true;
   const candidates = strictSingle ? [model] : [.../* @__PURE__ */ new Set([...pickRotationOrder(model, customModels), ...EMERGENCY_FALLBACK_MODELS])];
@@ -40443,7 +40499,7 @@ async function mapExcelColumnsWithGemini(config2, sourceColumns) {
       }
     ).catch(() => null);
     if (!response?.ok) {
-      if (response?.status === 429) rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      if (response?.status === 429) markRateLimited(candidate);
       if (response?.status === 404) modelUnavailableUntil.set(candidate, Date.now() + UNAVAILABLE_COOLDOWN_MS);
       await response?.body?.cancel().catch(() => {
       });
@@ -42023,8 +42079,8 @@ function setJobStatus(job, next, reason) {
 var activeBatch = (data) => data.batches.find((batch) => batch.ready && batch.active);
 var GEMINI_JOB_LEASE_MS = 18e4;
 var PHOTO_READ_CONCURRENCY = 3;
-var GEMINI_BATCH_SIZE = 5;
-var GEMINI_BATCH_CONCURRENCY = 3;
+var GEMINI_BATCH_SIZE = 3;
+var GEMINI_BATCH_CONCURRENCY = 4;
 function positiveInt(value, fallback, max) {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback;

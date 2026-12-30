@@ -2347,6 +2347,7 @@ export default function FibreAdminPage() {
                           <EvidenceReport
                             review={detail.gemini}
                             logs={detail.job.logs}
+                            pictures={pictures}
                             enabled={detail.geminiEnabled}
                             pending={detail.geminiPending}
                             retry={(mode) => void retryGemini(mode)}

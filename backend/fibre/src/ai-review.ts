@@ -602,6 +602,20 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
     }
     if (photoData.fields.l3) suggestions.AD = photoData.fields.l3;
   }
+  const rankEvidencePhotos = (items: ClassifiedPhoto[], bonusScore: (photo: ClassifiedPhoto) => number = () => 0): ClassifiedPhoto[] => {
+    const seen = new Set<string>();
+    const unique: ClassifiedPhoto[] = [];
+    for (const item of items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      unique.push(item);
+    }
+    return unique.sort((a, b) =>
+      (bonusScore(b) - bonusScore(a))
+      || ((isAuthoritativePhoto(b) ? 1 : 0) - (isAuthoritativePhoto(a) ? 1 : 0))
+      || (photoWeight(b) - photoWeight(a))
+      || (a.categories.length - b.categories.length));
+  };
   const add = (category: GeminiCategory, status: GeminiCheck['status'], summary: string, used: ClassifiedPhoto[] = []) => {
     checks.push({ category, status, summary, evidenceIds: used.map(photo => photo.id) });
   };
@@ -632,10 +646,18 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
           };
         });
       const deviceRes = resolveValues(weightedDeviceNons, v => v, note ? new Set([note]) : undefined);
-      if (deviceRes.value && note && deviceRes.value !== note) add(category, 'different', 'พบ NON ' + deviceRes.value + ' ต่างจากเลข NON ของงาน', copies);
-      else add(category, 'verified', deviceRes.value ? 'พบ NON ' + deviceRes.value : 'พบข้อความกำกับ NON ในรูป', copies);
+      const rankedNon = rankEvidencePhotos(copies, (photo) => {
+        const code = cleanCode(photo.finding?.nonCode);
+        if (!code) return 0;
+        if (deviceRes.value && code === deviceRes.value) return 2;
+        return 1;
+      });
+      if (deviceRes.value && note && deviceRes.value !== note) add(category, 'different', 'พบ NON ' + deviceRes.value + ' ต่างจากเลข NON ของงาน', rankedNon);
+      else add(category, 'verified', deviceRes.value ? 'พบ NON ' + deviceRes.value : 'พบข้อความกำกับ NON ในรูป', rankedNon);
     } else {
-      add(category, 'verified', 'พบ' + GEMINI_LABELS[category], copies);
+      const rankedCopies = rankEvidencePhotos(copies, (photo) =>
+        (!photo.categories.includes('unknown') && photo.finding?.quality === 'clear') ? 1 : 0);
+      add(category, 'verified', 'พบ' + GEMINI_LABELS[category], rankedCopies);
     }
   }
 
@@ -679,9 +701,16 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
       : [];
     const rawEntries = outdoorEntries.length ? outdoorEntries : candidateEntries;
     const values = distinct(rawEntries.map(entry => entry.value));
+    const rankOptical = (items: ClassifiedPhoto[], chosen?: number) =>
+      rankEvidencePhotos(items, (photo) => {
+        const val = photo.finding?.[field];
+        if (chosen !== undefined && val === chosen) return 2;
+        if (category === 'l2' && photo.finding?.l2Location === 'outdoor_pole') return 1;
+        return 0;
+      });
     if (values.length === 1) {
       suggestions[column] = values[0];
-      add(category, 'read', 'อ่านค่าได้ ' + values[0] + ' dBm', rawEntries.map(entry => entry.photo));
+      add(category, 'read', 'อ่านค่าได้ ' + values[0] + ' dBm', rankOptical(rawEntries.map(entry => entry.photo), values[0]));
     } else if (values.length > 1) {
       const normalEntries = rawEntries.filter(entry => entry.value >= -35 && entry.value <= -5);
       const pool = normalEntries.length ? normalEntries : rawEntries;
@@ -698,12 +727,12 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
         reviewFlags.push(msg);
         if (photoData) photoData.conflicts.push(msg);
       }
-      add(category, 'read', 'อ่านค่าได้ ' + numericRes.value + ' dBm', rawEntries.map(entry => entry.photo));
+      add(category, 'read', 'อ่านค่าได้ ' + numericRes.value + ' dBm', rankOptical(rawEntries.map(entry => entry.photo), numericRes.value));
     } else {
       const noMeter = photoData && activeCopies.every(photo =>
         photo.finding?.[field] == null && !photo.categories.includes('unknown'));
       add(category, noMeter ? 'missing' : 'uncertain',
-        noMeter ? 'พบรูปจุดวัด แต่ไม่พบค่าที่วัด' : 'อ่านค่า dBm จากรูปไม่ชัด', activeCopies);
+        noMeter ? 'พบรูปจุดวัด แต่ไม่พบค่าที่วัด' : 'อ่านค่า dBm จากรูปไม่ชัด', rankOptical(activeCopies));
     }
   }
 
@@ -713,7 +742,14 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
     const approved = summarizeCable(
       job.fields.cable,
       cable,
-      (status, summary, used = cable) => add('cable', status, summary, used),
+      (status, summary, used = cable, matchedMeters) => {
+        const rankedCable = rankEvidencePhotos(used, (photo) => {
+          if (matchedMeters !== undefined && photo.finding?.cableMeters === matchedMeters && photo.finding?.approved === true) return 2;
+          if (photo.finding?.cableMeters != null) return 1;
+          return 0;
+        });
+        add('cable', status, summary, rankedCable);
+      },
       cableConflictRef,
     );
     if (cableConflictRef.conflict) {
@@ -744,10 +780,15 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
       reviewFlags.push(msg);
       if (photoData) photoData.conflicts.push(msg);
     }
-    const used = pool.filter(entry => entry.value === chosenFee).map(entry => entry.photo);
-    add('entry_fee', 'read', chosenFee === 0 ? 'ไม่มีค่าแรกเข้า (0 บาท)' : `ค่าแรกเข้า ${chosenFee} บาท`, used);
+    const rankedFee = rankEvidencePhotos(entryFeePhotos, (photo) => {
+      if (photo.finding?.entryFee === chosenFee) return 2;
+      if (photo.categories.includes('entry_fee')) return 1;
+      return 0;
+    });
+    add('entry_fee', 'read', chosenFee === 0 ? 'ไม่มีค่าแรกเข้า (0 บาท)' : `ค่าแรกเข้า ${chosenFee} บาท`, rankedFee);
   } else if (photosFor('entry_fee').length) {
-    add('entry_fee', 'uncertain', 'อ่านค่าแรกเข้าจากรูปไม่ชัด', photosFor('entry_fee'));
+    add('entry_fee', 'uncertain', 'อ่านค่าแรกเข้าจากรูปไม่ชัด', rankEvidencePhotos(photosFor('entry_fee'), (photo) =>
+      photo.categories.includes('entry_fee') ? 1 : 0));
   }
 
   const equipment = photos.filter(photo => photo.categories.includes('equipment') || (photo.finding?.serials?.length ?? 0) > 0);
@@ -893,8 +934,12 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
         }
       }
     }
+    const rankedEquipment = rankEvidencePhotos(equipment, (photo) => {
+      const count = photo.finding?.serials?.length ?? 0;
+      return count > 0 ? 2 + Math.min(count, 5) * 0.1 : 0;
+    });
     add('equipment', !messages.length ? 'uncertain' : 'read',
-      messages.join(' · ') || 'ยังอ่านเลขเครื่องจากรูปไม่ได้', equipment);
+      messages.join(' · ') || 'ยังอ่านเลขเครื่องจากรูปไม่ได้', rankedEquipment);
   }
   if (photoData && suggestions.AI) suggestions.O = 1;
   if (unclear.length) add('unknown', 'uncertain', 'เปิดรูปเพื่อเช็กประเภทอีกครั้ง', unclear);
@@ -943,7 +988,7 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
 function summarizeCable(
   recordedDistance: string,
   photos: ClassifiedPhoto[],
-  add: (status: GeminiCheck['status'], summary: string, used?: ClassifiedPhoto[]) => void,
+  add: (status: GeminiCheck['status'], summary: string, used?: ClassifiedPhoto[], matchedMeters?: number) => void,
   conflictOut?: { conflict: boolean },
 ) {
   const approvals = distinct(photos.flatMap(photo => typeof photo.finding?.approved === 'boolean' ? [photo.finding.approved] : []));
@@ -982,15 +1027,15 @@ function summarizeCable(
     const used = usedSource.filter(item => item.value === approvedLimit).map(item => item.photo);
     if (actual !== null) {
       add(actual <= approvedLimit ? 'verified' : 'different', 'อนุมัติ ' + approvedLimit + ' เมตร · ระยะจริง ' + actual + ' เมตร' +
-        (actual > approvedLimit ? ' เกินระยะอนุมัติ' : ' อยู่ในระยะอนุมัติ'), used);
+        (actual > approvedLimit ? ' เกินระยะอนุมัติ' : ' อยู่ในระยะอนุมัติ'), used, approvedLimit);
     } else {
-      add('read', 'อนุมัติ ' + approvedLimit + ' เมตร', used);
+      add('read', 'อนุมัติ ' + approvedLimit + ' เมตร', used, approvedLimit);
     }
     return approvedLimit;
   } else if (measured.length) {
     const bestDistance = pickBestDistance(measured);
     const used = measured.filter(item => item.value === bestDistance).map(item => item.photo);
-    add('read', 'อ่านระยะได้ ' + bestDistance + ' เมตร', used);
+    add('read', 'อ่านระยะได้ ' + bestDistance + ' เมตร', used, bestDistance);
   } else if (approvals.includes(true)) {
     add('read', 'พบข้อความอนุมัติ แต่ไม่พบระยะที่อ่านได้');
   } else {
