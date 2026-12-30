@@ -721,8 +721,21 @@
 /* Admin toolbar, summary strip, pagination & Sheet wrapper helpers */
 .fibre-scope .admin-summary-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-variant-numeric: tabular-nums; }
 .fibre-scope .admin-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--fibre-line); font-variant-numeric: tabular-nums; }
+.fibre-scope .admin-pagination select.date-pill { width: auto; min-width: 96px; }
 .fibre-scope .split-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; border: 1px solid var(--fibre-line); background: var(--fibre-paper); color: var(--fibre-ink); }
-.fibre-scope .fibre-sheet { color: var(--fibre-ink); font-family: 'Noto Sans Thai Variable', 'Noto Sans Thai', system-ui, sans-serif; }
+.fibre-scope.fibre-admin-theme.fibre-sheet {
+  background: var(--fibre-ground);
+  color: var(--fibre-ink);
+  font-family: 'Noto Sans Thai Variable', 'Noto Sans Thai', system-ui, sans-serif;
+  padding-bottom: 24px;
+}
+.dark .fibre-scope.fibre-admin-theme.fibre-sheet {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+.fibre-scope.fibre-admin-theme .admin-filter-toolbar .admin-date-filters { margin-top: 0; }
+.fibre-scope.fibre-admin-theme .admin-filter-toolbar .period-bar { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--fibre-line); }
+.dark .fibre-scope.fibre-admin-theme .admin-filter-toolbar .period-bar { border-top-color: #334155; }
 
 /* Keep /liff tech view clean light mode even when BO/ad dark mode class is set on <html> */
 .dark .fibre-scope.fibre-liff-theme {

@@ -1707,7 +1707,7 @@ export default function FibreAdminPage() {
 
                     {/* Tier 2: Single Unified Filter Toolbar + Status Tabs + 7-Column Sticky Table */}
                     <section className="panel queue-panel">
-                      <div className="flex flex-col gap-3 mb-4">
+                      <div className="admin-filter-toolbar rounded-xl border border-border bg-card p-3 sm:p-4 shadow-sm flex flex-col gap-2.5 mb-3">
                         <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
                           <label className="search flex-1 min-w-[220px]">
                             <Search size={18} aria-hidden="true" />
@@ -1996,12 +1996,12 @@ export default function FibreAdminPage() {
                             <span className="text-xs text-muted-foreground tabular-nums">
                               แสดง {(pageStart + 1).toLocaleString('th-TH')}–{Math.min(pageStart + pageSize, unifiedRows.length).toLocaleString('th-TH')} จาก {unifiedRows.length.toLocaleString('th-TH')} งาน
                             </span>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                               <select
                                 aria-label="จำนวนรายการต่อหน้า"
                                 value={pageSize}
                                 onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}
-                                className="date-pill"
+                                className="date-pill w-auto shrink-0"
                               >
                                 {PAGE_SIZE_OPTIONS.map((size) => (
                                   <option key={size} value={size}>{size} / หน้า</option>
@@ -2016,7 +2016,7 @@ export default function FibreAdminPage() {
                               >
                                 <ChevronLeft size={15} aria-hidden="true" />ก่อนหน้า
                               </Button>
-                              <span className="text-xs font-medium text-foreground tabular-nums px-1">
+                              <span className="text-xs font-medium text-foreground tabular-nums px-1 whitespace-nowrap shrink-0">
                                 {safePage} / {totalPages}
                               </span>
                               <Button
