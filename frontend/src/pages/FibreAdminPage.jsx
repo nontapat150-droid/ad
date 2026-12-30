@@ -211,6 +211,7 @@ export default function FibreAdminPage() {
   const [showEmptyRowFields, setShowEmptyRowFields] = useState(false);
   const [urlSynced, setUrlSynced] = useState(() => !initialQuery.initialJobId);
   const [busy, setBusy] = useState('');
+  const [bulkAiProgress, setBulkAiProgress] = useState(null);
   const [file, setFile] = useState(null);
   const [sheet, setSheet] = useState('');
   const [availableSheets, setAvailableSheets] = useState([]);
@@ -816,6 +817,44 @@ export default function FibreAdminPage() {
       setDetail((current) => (current?.job?.id === id ? { ...current, geminiPending: true } : current));
     } catch (problem) {
       detailMessage.fail(problem);
+    }
+  }
+
+  async function retryAllNeedsReview() {
+    if (bulkAiProgress || busy || !needsReviewJobs.length) return;
+    const targets = [...needsReviewJobs];
+    if (!window.confirm(`ส่งงานที่ AI เตือนทั้งหมด ${targets.length} งาน ให้ AI อ่านใหม่ทั้งหมดใช่ไหม?\n(ระบบจะทยอยประมวลผลต่อคิวในเบื้องหลัง)`)) {
+      return;
+    }
+    message.clear();
+    setBulkAiProgress({ done: 0, total: targets.length });
+    let queued = 0;
+    let failed = 0;
+    let fatalError = null;
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        try {
+          await api.post(`/fibre/admin/gemini/${encodeURIComponent(targets[i].id)}`, { mode: 'full' });
+          queued += 1;
+        } catch (problem) {
+          failed += 1;
+          if (problem?.response?.status === 503) {
+            fatalError = problem;
+            break;
+          }
+        }
+        setBulkAiProgress({ done: i + 1, total: targets.length });
+      }
+      if (fatalError) {
+        message.fail(fatalError);
+      } else if (failed > 0) {
+        message.ok(`ส่งเข้าคิวให้ AI อ่านใหม่แล้ว ${queued} งาน (ไม่สำเร็จ ${failed} งาน)`);
+      } else {
+        message.ok(`ส่งเข้าคิวให้ AI อ่านใหม่ทั้งหมด ${queued} งานเรียบร้อยแล้ว ระบบจะทยอยอัปเดตผลในพื้นหลัง`);
+      }
+      void refresh().catch(() => {});
+    } finally {
+      setBulkAiProgress(null);
     }
   }
 
@@ -1895,11 +1934,28 @@ export default function FibreAdminPage() {
                             );
                           })}
                         </div>
-                        <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
-                          {loaded
-                            ? `${unifiedRows.length.toLocaleString('th-TH')} รายการ${selectedTechTeam ? ` · ${selectedTechTeam}` : ''}`
-                            : 'กำลังโหลด…'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {status === 'needs_review' && needsReviewJobs.length > 0 && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={Boolean(bulkAiProgress) || Boolean(busy)}
+                              onClick={() => void retryAllNeedsReview()}
+                              className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60 whitespace-nowrap"
+                            >
+                              <Bot size={15} className={bulkAiProgress ? 'animate-pulse' : ''} aria-hidden="true" />
+                              {bulkAiProgress
+                                ? `กำลังส่งคิว ${bulkAiProgress.done}/${bulkAiProgress.total}…`
+                                : `ให้ AI อ่านใหม่ทั้งหมด (${needsReviewJobs.length})`}
+                            </Button>
+                          )}
+                          <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+                            {loaded
+                              ? `${unifiedRows.length.toLocaleString('th-TH')} รายการ${selectedTechTeam ? ` · ${selectedTechTeam}` : ''}`
+                              : 'กำลังโหลด…'}
+                          </span>
+                        </div>
                       </div>
 
                       {!loaded && !message.error ? (
