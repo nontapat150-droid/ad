@@ -722,6 +722,23 @@ test('outdoor-only L2 rule rejects indoor and unknown meter locations and keeps 
   assert.equal(l2Check?.status, 'uncertain');
 });
 
+test('L3 underscore names like L3_ROS24156 are accepted for both l3Name (AD) and l3Dbm (AC)', () => {
+  const res = aiReviewMod.summarizeGemini(
+    { photoOnly: true, fields: {}, photoUploadIncomplete: false },
+    [{ id: 'p1', state: 'ready', category: 'other' }],
+    [{
+      slot: 1, quality: 'clear', confidence: 0.94, reviewReason: null, categories: ['l3'],
+      nonCode: null, l2Location: null, l2Dbm: null, l3Dbm: -26.33, l3Name: 'L3_ROS24156',
+      approved: null, cableMeters: null, entryFee: null, serials: [],
+    }],
+  );
+  assert.equal(res.photoData?.fields.l3, 'L3_ROS24156');
+  assert.equal(res.suggestions.AD, 'L3_ROS24156');
+  assert.equal(res.suggestions.AC, -26.33);
+  assert.equal(res.suggestions.U, undefined);
+  assert.equal(res.checks.find((c) => c.category === 'l3')?.status, 'read');
+});
+
 test('auto-promotes lastHealthyModel to front of rotation and clears cooldown on recovery', async () => {
   geminiMod.resetModelHealthCache();
   const img = { slot: 1, mime: 'image/jpeg', bytes: Buffer.from([1, 2, 3]) };

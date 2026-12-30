@@ -1,7 +1,7 @@
 import { BarcodeFormat, BinaryBitmap, DecodeHintType, HybridBinarizer, MultiFormatReader, RGBLuminanceSource } from '@zxing/library';
 import { decode } from 'jpeg-js';
 
-export const L3_NAME = /^L3[- ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u;
+export const L3_NAME = /^L3[-_ ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u;
 
 export function readL3Barcode(bytes: Buffer) {
   try {

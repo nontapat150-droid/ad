@@ -548,18 +548,18 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
 
     const l3Values = photosFor('l3').flatMap(photo => {
       const value = photo.finding?.l3Name?.trim().toUpperCase();
-      return value && /^L3[- ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u.test(value)
+      return value && /^L3[-_ ]?[A-Z0-9][A-Z0-9._ -]{0,49}$/u.test(value)
         ? [{ value, weight: photoWeight(photo), authoritative: isAuthoritativePhoto(photo) }]
         : [];
     });
     const l3Res = resolveValues(
       l3Values,
-      v => v.replace(/[\s-]+/gu, ''),
+      v => v.replace(/[\s_-]+/gu, ''),
       undefined,
       (a, b) => {
-        const aHyphens = (a.match(/-/gu) ?? []).length;
-        const bHyphens = (b.match(/-/gu) ?? []).length;
-        return bHyphens !== aHyphens ? (bHyphens > aHyphens ? b : a) : (b.length > a.length ? b : a);
+        const aSep = (a.match(/[-_]/gu) ?? []).length;
+        const bSep = (b.match(/[-_]/gu) ?? []).length;
+        return bSep !== aSep ? (bSep > aSep ? b : a) : (b.length > a.length ? b : a);
       },
     );
     if (l3Res.value) photoData.fields.l3 = l3Res.value;
