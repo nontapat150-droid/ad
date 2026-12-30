@@ -566,3 +566,28 @@ test('analyzeGeminiImages throws immediately on HTTP 401 without rotating and re
   assert.ok(bodies[0].thinkingConfig);
   assert.equal(bodies[1].thinkingConfig, undefined);
 });
+
+test('auto-promotes lastHealthyModel to front of rotation and clears cooldown on recovery', async () => {
+  geminiMod.resetModelHealthCache();
+  const img = { slot: 1, mime: 'image/jpeg', bytes: Buffer.from([1, 2, 3]) };
+  const fakeFetch1 = async (url) => {
+    if (url.includes('gemini-3.5-flash-lite')) {
+      return new Response(JSON.stringify({ error: { message: 'Quota exceeded' } }), { status: 429 });
+    }
+    return new Response(makeValidGeminiBody(1), { status: 200 });
+  };
+  await geminiMod.analyzeGeminiImages(
+    'AIzaDummyKey',
+    'gemini-3.5-flash-lite',
+    [img],
+    fakeFetch1,
+    10_000,
+    ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+  );
+  assert.equal(geminiMod.getActiveGeminiModel(), 'gemini-3.1-flash-lite');
+  assert.equal(
+    geminiMod.pickRotationOrder('gemini-3.5-flash-lite', ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'])[0],
+    'gemini-3.1-flash-lite',
+  );
+  geminiMod.resetModelHealthCache();
+});

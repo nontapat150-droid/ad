@@ -572,7 +572,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
         ? [...new Set([config.model, GEMINI_FALLBACK_TEST_MODEL])]
         : [config.model];
     const timeoutMs = testPool ? 25_000 : 30_000;
-    const results = await Promise.all(models.map(async (model) => {
+    const probeOne = async (model: string) => {
       try {
         const items = await analyzeGeminiImages(
           config.apiKey,
@@ -594,7 +594,18 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
               : 'เชื่อมต่อ Gemini เพื่อทดสอบไม่สำเร็จ',
         };
       }
-    }));
+    };
+    let results: ({ model: string; checked: number } | { model: string; error: string })[] = [];
+    if (testPool && models.length > 2) {
+      // Probe in small batches of 2 with a brief pause to avoid self-inflicted 429 RPM spikes
+      for (let i = 0; i < models.length; i += 2) {
+        const batch = await Promise.all(models.slice(i, i + 2).map(probeOne));
+        results.push(...batch);
+        if (i + 2 < models.length) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } else {
+      results = await Promise.all(models.map(probeOne));
+    }
     sendJson(res, { results });
   }));
 

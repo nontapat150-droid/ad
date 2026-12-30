@@ -39836,14 +39836,32 @@ var EMERGENCY_FALLBACK_MODELS = [
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash"
 ];
-var RATE_LIMIT_COOLDOWN_MS = 6e4;
-var UNAVAILABLE_COOLDOWN_MS = 10 * 6e4;
+var RATE_LIMIT_BACKOFF_MS = [6e4, 3 * 6e4, 10 * 6e4, 30 * 6e4];
+var SLOW_COOLDOWN_MS = 2 * 6e4;
+var UNAVAILABLE_COOLDOWN_MS = 30 * 6e4;
 var MAX_SINGLE_ATTEMPT_MS = 45e3;
 var MIN_REMAINING_MS = 3e3;
 var KEY_FATAL_403_RE = /api key|invalid|unregistered|suspended/i;
 var MODEL_UNSUPPORTED_400_RE = /not found|not supported|unsupported|unknown model|invalid model/i;
 var rateLimitedUntil = /* @__PURE__ */ new Map();
+var modelRateLimitCount = /* @__PURE__ */ new Map();
+var modelSlowUntil = /* @__PURE__ */ new Map();
 var modelUnavailableUntil = /* @__PURE__ */ new Map();
+var lastHealthyModel = null;
+function markRateLimited(candidate) {
+  const hits = (modelRateLimitCount.get(candidate) ?? 0) + 1;
+  modelRateLimitCount.set(candidate, hits);
+  const cooldown = RATE_LIMIT_BACKOFF_MS[Math.min(hits - 1, RATE_LIMIT_BACKOFF_MS.length - 1)];
+  rateLimitedUntil.set(candidate, Date.now() + cooldown);
+  return cooldown;
+}
+function recordModelSuccess(candidate) {
+  rateLimitedUntil.delete(candidate);
+  modelRateLimitCount.delete(candidate);
+  modelSlowUntil.delete(candidate);
+  modelUnavailableUntil.delete(candidate);
+  lastHealthyModel = candidate;
+}
 var resultSchema = external_exports.object({
   images: external_exports.array(external_exports.object({
     slot: external_exports.number().int(),
@@ -39981,14 +39999,23 @@ function pickRotationOrder(primaryModel, customModels) {
   const all = [...new Set([primaryModel, ...pool].map((m) => m.trim()).filter(Boolean))];
   const now = Date.now();
   const ready = [];
+  const slow = [];
   const cooling = [];
   const unavailable = [];
   for (const item of all) {
     if ((modelUnavailableUntil.get(item) ?? 0) > now) unavailable.push(item);
     else if ((rateLimitedUntil.get(item) ?? 0) > now) cooling.push(item);
+    else if ((modelSlowUntil.get(item) ?? 0) > now) slow.push(item);
     else ready.push(item);
   }
-  return [...ready, ...cooling, ...unavailable];
+  if (lastHealthyModel) {
+    const idx = ready.indexOf(lastHealthyModel);
+    if (idx > 0) {
+      ready.splice(idx, 1);
+      ready.unshift(lastHealthyModel);
+    }
+  }
+  return [...ready, ...slow, ...cooling, ...unavailable];
 }
 var THAI_DIGIT_MAP = {
   "\u0E50": "0",
@@ -40193,6 +40220,7 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
       }
     } catch (error62) {
       if (error62 instanceof Error && error62.name === "TimeoutError") {
+        modelSlowUntil.set(candidate, Date.now() + SLOW_COOLDOWN_MS);
         console.warn(`[gemini] model=${candidate} timeout`);
         lastError = new GeminiError("\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D Gemini \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
         continue;
@@ -40217,8 +40245,8 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
         continue;
       }
       if (response.status === 429) {
-        rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
-        console.warn(`[gemini] model=${candidate} status=429 rate_limited`);
+        const cooldownMs = markRateLimited(candidate);
+        console.warn(`[gemini] model=${candidate} status=429 rate_limited cooldown=${Math.round(cooldownMs / 1e3)}s`);
         lastError = new GeminiError("\u0E42\u0E04\u0E27\u0E15\u0E32 Gemini \u0E40\u0E15\u0E47\u0E21\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E23\u0E35\u0E22\u0E01\u0E16\u0E35\u0E48\u0E40\u0E01\u0E34\u0E19\u0E44\u0E1B \u0E25\u0E2D\u0E07\u0E43\u0E2B\u0E21\u0E48\u0E20\u0E32\u0E22\u0E2B\u0E25\u0E31\u0E07");
         continue;
       }
@@ -40237,6 +40265,7 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
         continue;
       }
       if (response.status >= 500) {
+        modelSlowUntil.set(candidate, Date.now() + SLOW_COOLDOWN_MS);
         console.warn(`[gemini] model=${candidate} status=${response.status}`);
         lastError = new GeminiError("Gemini \u0E22\u0E31\u0E07\u0E15\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49 (" + response.status + ") \u0E23\u0E39\u0E1B\u0E17\u0E35\u0E48\u0E2D\u0E31\u0E1B\u0E42\u0E2B\u0E25\u0E14\u0E41\u0E25\u0E49\u0E27\u0E22\u0E31\u0E07\u0E2D\u0E22\u0E39\u0E48 \u0E01\u0E14\u0E43\u0E2B\u0E49 AI \u0E2D\u0E48\u0E32\u0E19\u0E23\u0E39\u0E1B\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E25\u0E2D\u0E07\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
         continue;
@@ -40272,6 +40301,7 @@ async function analyzeGeminiImages(apiKey, model, images, request = fetch, timeo
       lastError = new GeminiError("Gemini \u0E2A\u0E48\u0E07\u0E1C\u0E25\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E44\u0E21\u0E48\u0E04\u0E23\u0E1A\u0E17\u0E38\u0E01\u0E20\u0E32\u0E1E \u0E25\u0E2D\u0E07\u0E15\u0E23\u0E27\u0E08\u0E23\u0E39\u0E1B\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07");
       continue;
     }
+    if (!strictSingle) recordModelSuccess(candidate);
     return findings.map((rawFinding) => {
       const finding = normalizeGeminiFinding(rawFinding);
       const image = bySlot.get(finding.slot);
@@ -43795,7 +43825,7 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
     const poolModels = requestedModels?.length ? normalizeGeminiModels(requestedModels) : config2.models?.length ? config2.models : [config2.model];
     const models = testPool ? [...new Set(poolModels)] : compare ? [.../* @__PURE__ */ new Set([config2.model, GEMINI_FALLBACK_TEST_MODEL])] : [config2.model];
     const timeoutMs = testPool ? 25e3 : 3e4;
-    const results = await Promise.all(models.map(async (model) => {
+    const probeOne = async (model) => {
       try {
         const items = await analyzeGeminiImages(
           config2.apiKey,
@@ -43813,7 +43843,17 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
           error: error62 instanceof GeminiError ? error62.message : error62 instanceof Error && error62.name === "TimeoutError" ? `\u0E2B\u0E21\u0E14\u0E40\u0E27\u0E25\u0E32\u0E23\u0E2D\u0E04\u0E33\u0E15\u0E2D\u0E1A\u0E08\u0E32\u0E01 Gemini (${timeoutMs / 1e3} \u0E27\u0E34\u0E19\u0E32\u0E17\u0E35)` : "\u0E40\u0E0A\u0E37\u0E48\u0E2D\u0E21\u0E15\u0E48\u0E2D Gemini \u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E17\u0E14\u0E2A\u0E2D\u0E1A\u0E44\u0E21\u0E48\u0E2A\u0E33\u0E40\u0E23\u0E47\u0E08"
         };
       }
-    }));
+    };
+    let results = [];
+    if (testPool && models.length > 2) {
+      for (let i = 0; i < models.length; i += 2) {
+        const batch = await Promise.all(models.slice(i, i + 2).map(probeOne));
+        results.push(...batch);
+        if (i + 2 < models.length) await new Promise((resolve2) => setTimeout(resolve2, 250));
+      }
+    } else {
+      results = await Promise.all(models.map(probeOne));
+    }
     sendJson(res, { results });
   }));
   router.post("/admin/settings/photo-health", ...adminGuard, asyncRoute(async (_req, res) => {

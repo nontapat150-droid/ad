@@ -46,19 +46,46 @@ const EMERGENCY_FALLBACK_MODELS = [
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
 ] as const;
-const RATE_LIMIT_COOLDOWN_MS = 60_000;
-const UNAVAILABLE_COOLDOWN_MS = 10 * 60_000;
+const RATE_LIMIT_BACKOFF_MS = [60_000, 3 * 60_000, 10 * 60_000, 30 * 60_000] as const;
+const SLOW_COOLDOWN_MS = 2 * 60_000;
+const UNAVAILABLE_COOLDOWN_MS = 30 * 60_000;
 const MAX_SINGLE_ATTEMPT_MS = 45_000;
 const MIN_REMAINING_MS = 3_000;
 const KEY_FATAL_403_RE = /api key|invalid|unregistered|suspended/i;
 const MODEL_UNSUPPORTED_400_RE = /not found|not supported|unsupported|unknown model|invalid model/i;
 
 const rateLimitedUntil = new Map<string, number>();
+const modelRateLimitCount = new Map<string, number>();
+const modelSlowUntil = new Map<string, number>();
 const modelUnavailableUntil = new Map<string, number>();
+let lastHealthyModel: string | null = null;
+
+function markRateLimited(candidate: string) {
+  const hits = (modelRateLimitCount.get(candidate) ?? 0) + 1;
+  modelRateLimitCount.set(candidate, hits);
+  const cooldown = RATE_LIMIT_BACKOFF_MS[Math.min(hits - 1, RATE_LIMIT_BACKOFF_MS.length - 1)];
+  rateLimitedUntil.set(candidate, Date.now() + cooldown);
+  return cooldown;
+}
+
+function recordModelSuccess(candidate: string) {
+  rateLimitedUntil.delete(candidate);
+  modelRateLimitCount.delete(candidate);
+  modelSlowUntil.delete(candidate);
+  modelUnavailableUntil.delete(candidate);
+  lastHealthyModel = candidate;
+}
+
+export function getActiveGeminiModel(): string | null {
+  return lastHealthyModel;
+}
 
 export function resetModelHealthCache() {
   rateLimitedUntil.clear();
+  modelRateLimitCount.clear();
+  modelSlowUntil.clear();
   modelUnavailableUntil.clear();
+  lastHealthyModel = null;
 }
 
 export type AnalyzeGeminiOptions = { strictSingleModel?: boolean };
@@ -212,14 +239,25 @@ export function pickRotationOrder(primaryModel: string, customModels?: string[])
   const all = [...new Set([primaryModel, ...pool].map(m => m.trim()).filter(Boolean))];
   const now = Date.now();
   const ready: string[] = [];
+  const slow: string[] = [];
   const cooling: string[] = [];
   const unavailable: string[] = [];
   for (const item of all) {
     if ((modelUnavailableUntil.get(item) ?? 0) > now) unavailable.push(item);
     else if ((rateLimitedUntil.get(item) ?? 0) > now) cooling.push(item);
+    else if ((modelSlowUntil.get(item) ?? 0) > now) slow.push(item);
     else ready.push(item);
   }
-  return [...ready, ...cooling, ...unavailable];
+  // Auto-promote the last known healthy model to the front so both primary and secondary
+  // switch seamlessly without wasting requests on exhausted/404 models.
+  if (lastHealthyModel) {
+    const idx = ready.indexOf(lastHealthyModel);
+    if (idx > 0) {
+      ready.splice(idx, 1);
+      ready.unshift(lastHealthyModel);
+    }
+  }
+  return [...ready, ...slow, ...cooling, ...unavailable];
 }
 
 const THAI_DIGIT_MAP: Record<string, string> = {
@@ -457,6 +495,7 @@ export async function analyzeGeminiImages(
       }
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
+        modelSlowUntil.set(candidate, Date.now() + SLOW_COOLDOWN_MS);
         console.warn(`[gemini] model=${candidate} timeout`);
         lastError = new GeminiError('หมดเวลารอ Gemini ลองตรวจรูปอีกครั้ง');
         continue;
@@ -482,8 +521,8 @@ export async function analyzeGeminiImages(
         continue;
       }
       if (response.status === 429) {
-        rateLimitedUntil.set(candidate, Date.now() + RATE_LIMIT_COOLDOWN_MS);
-        console.warn(`[gemini] model=${candidate} status=429 rate_limited`);
+        const cooldownMs = markRateLimited(candidate);
+        console.warn(`[gemini] model=${candidate} status=429 rate_limited cooldown=${Math.round(cooldownMs / 1000)}s`);
         lastError = new GeminiError('โควตา Gemini เต็มหรือเรียกถี่เกินไป ลองใหม่ภายหลัง');
         continue;
       }
@@ -502,6 +541,7 @@ export async function analyzeGeminiImages(
         continue;
       }
       if (response.status >= 500) {
+        modelSlowUntil.set(candidate, Date.now() + SLOW_COOLDOWN_MS);
         console.warn(`[gemini] model=${candidate} status=${response.status}`);
         lastError = new GeminiError('Gemini ยังตอบไม่ได้ (' + response.status + ') รูปที่อัปโหลดแล้วยังอยู่ กดให้ AI อ่านรูปเพื่อลองอีกครั้ง');
         continue;
@@ -541,6 +581,8 @@ export async function analyzeGeminiImages(
       lastError = new GeminiError('Gemini ส่งผลกลับมาไม่ครบทุกภาพ ลองตรวจรูปอีกครั้ง');
       continue;
     }
+
+    if (!strictSingle) recordModelSuccess(candidate);
 
     return findings.map(rawFinding => {
       const finding = normalizeGeminiFinding(rawFinding);
