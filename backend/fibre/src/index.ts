@@ -4,7 +4,7 @@ import { encode as encodeJpeg } from 'jpeg-js';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
 import { buildDemoWorkbook } from './demo-workbook';
-import { EVIDENCE_TYPES, IMAGE_BYTES, IMPORT_BYTES, PilotError, TAG_FIRST_MESSAGE, type NoteValues } from './domain';
+import { EVIDENCE_TYPES, IMAGE_BYTES, IMPORT_BYTES, PilotError, TAG_FIRST_MESSAGE, repairMojibakeFilename, type NoteValues } from './domain';
 import {
   assertDemoLocal,
   checkOrigin,
@@ -512,7 +512,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
           uid.parse(req.params.jobId),
           uid.parse(req.params.evidenceId),
           cat as Parameters<Pilot['upload']>[3],
-          file.originalname,
+          repairMojibakeFilename(file.originalname),
           file.mimetype,
           file.buffer,
         ),
@@ -704,7 +704,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
       const columnMap = parsedMap !== undefined
         ? z.record(z.string().regex(/^[A-Z]{1,2}$/u), z.string().regex(/^[A-Z]{1,2}$/u)).parse(parsedMap)
         : undefined;
-      sendJson(res, await getPilot().previewImportMerge(file.originalname, file.buffer, sheet, period, columnMap));
+      sendJson(res, await getPilot().previewImportMerge(repairMojibakeFilename(file.originalname), file.buffer, sheet, period, columnMap));
     }),
   );
 
@@ -729,7 +729,7 @@ export function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }: 
         : undefined;
       const updateExisting = req.body?.updateExisting === '1';
       const batch = await getPilot().importWorkbook(
-        file.originalname,
+        repairMojibakeFilename(file.originalname),
         file.buffer,
         sheet,
         period,

@@ -28,6 +28,20 @@ export function normalizeNonCode(value?: string | null) {
   return /^[A-Z0-9]{1,60}$/u.test(code) ? code : '';
 }
 
+/**
+ * Fix UTF-8 filenames mis-decoded as Latin-1 by multer/busboy
+ * (e.g. "Follow à¸•à¸´à¸”à¸•à¸±à¹‰à¸‡ à¸˜.à¸„.69.xlsx" -> "Follow ติดตั้ง ธ.ค.69.xlsx").
+ */
+export function repairMojibakeFilename(value?: string | null): string {
+  const raw = typeof value === 'string' ? value : '';
+  if (!raw || !/[\u0080-\u00ff]/u.test(raw)) return raw;
+  // Already contains valid Thai characters — leave untouched
+  if (/[\u0E00-\u0E7F]/u.test(raw)) return raw;
+  const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+  if (decoded.includes('\uFFFD')) return raw;
+  return /[\u0E00-\u0E7F]/u.test(decoded) ? decoded : raw;
+}
+
 export function parseNote(text: string): NoteValues {
   const values = Object.fromEntries(NOTE_FIELDS.map(([key]) => [key, ''])) as NoteValues;
   let inRemark = false;

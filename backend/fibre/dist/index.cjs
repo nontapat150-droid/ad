@@ -38312,6 +38312,14 @@ function normalizeNonCode(value) {
   const code = value?.normalize("NFKC").toUpperCase().replace(/[\s._-]/gu, "") ?? "";
   return /^[A-Z0-9]{1,60}$/u.test(code) ? code : "";
 }
+function repairMojibakeFilename(value) {
+  const raw = typeof value === "string" ? value : "";
+  if (!raw || !/[\u0080-\u00ff]/u.test(raw)) return raw;
+  if (/[\u0E00-\u0E7F]/u.test(raw)) return raw;
+  const decoded = Buffer.from(raw, "latin1").toString("utf8");
+  if (decoded.includes("\uFFFD")) return raw;
+  return /[\u0E00-\u0E7F]/u.test(decoded) ? decoded : raw;
+}
 function parseNote(text) {
   const values = Object.fromEntries(NOTE_FIELDS.map(([key]) => [key, ""]));
   let inRemark = false;
@@ -42035,7 +42043,7 @@ function publicJob({ gemini, closeoutGroup: _closeoutGroup, ...job }) {
   return { ...job, status: deriveJobStatus(job, gemini) };
 }
 function batchPeriod(batch, data) {
-  return batch.period ?? periodFromAppointments(data.rows.filter((row) => row.batchId === batch.id).map((row) => row.cells[1])) ?? periodFromLabel(batch.sheet) ?? periodFromLabel(batch.name) ?? bangkokPeriod(new Date(batch.createdAt));
+  return batch.period ?? periodFromAppointments(data.rows.filter((row) => row.batchId === batch.id).map((row) => row.cells[1])) ?? periodFromLabel(batch.sheet) ?? periodFromLabel(repairMojibakeFilename(batch.name)) ?? bangkokPeriod(new Date(batch.createdAt));
 }
 function receivingBatches(data, originalId) {
   const periods = new Set(data.batches.filter((batch) => batch.ready && (batch.active || batch.id === originalId)).map((batch) => batchPeriod(batch, data)));
@@ -42435,7 +42443,7 @@ var Pilot = class {
       return {
         batches: readyBatches.map((batch) => {
           const { sourceId: _sourceId, ...display } = batch;
-          return { ...display, period: batchPeriod(batch, data) };
+          return { ...display, name: repairMojibakeFilename(display.name), period: batchPeriod(batch, data) };
         }),
         jobs: submittedJobs.map((job) => {
           const matchedRow = data.rows.find((row) => row.id === job.rowId);
@@ -43743,7 +43751,7 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
           uid.parse(req.params.jobId),
           uid.parse(req.params.evidenceId),
           cat,
-          file2.originalname,
+          repairMojibakeFilename(file2.originalname),
           file2.mimetype,
           file2.buffer
         )
@@ -43899,7 +43907,7 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
       const period = typeof req.body?.period === "string" ? req.body.period.trim() : void 0;
       const parsedMap = parseJsonField(req.body?.columnMap, "columnMap");
       const columnMap = parsedMap !== void 0 ? external_exports.record(external_exports.string().regex(/^[A-Z]{1,2}$/u), external_exports.string().regex(/^[A-Z]{1,2}$/u)).parse(parsedMap) : void 0;
-      sendJson(res, await getPilot().previewImportMerge(file2.originalname, file2.buffer, sheet, period, columnMap));
+      sendJson(res, await getPilot().previewImportMerge(repairMojibakeFilename(file2.originalname), file2.buffer, sheet, period, columnMap));
     })
   );
   router.post(
@@ -43919,7 +43927,7 @@ function createFibreRouter({ pool, boAuth, requireRole, verifyJwtUser }) {
       const columnMap = parsedMap !== void 0 ? external_exports.record(external_exports.string().regex(/^[A-Z]{1,2}$/u), external_exports.string().regex(/^[A-Z]{1,2}$/u)).parse(parsedMap) : void 0;
       const updateExisting = req.body?.updateExisting === "1";
       const batch = await getPilot().importWorkbook(
-        file2.originalname,
+        repairMojibakeFilename(file2.originalname),
         file2.buffer,
         sheet,
         period,

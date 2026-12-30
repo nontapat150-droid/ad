@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  EVIDENCE_TYPES, HEADERS, IMAGE_BYTES, NOTE_FIELDS, PilotError, REVIEW_FIELDS, columnName, normalizeNonCode, parseNote, resolveMatch, validateReview,
+  EVIDENCE_TYPES, HEADERS, IMAGE_BYTES, NOTE_FIELDS, PilotError, REVIEW_FIELDS, columnName, normalizeNonCode, parseNote, repairMojibakeFilename, resolveMatch, validateReview,
   type Batch, type BatchRow, type DisplayCell, type EvidenceType, type Job, type JobEventLog, type MatchReason, type NoteValues, type ReviewValues,
 } from './domain';
 import { eligibleGeminiEvidence, summarizeGemini, type GeminiFinding, type GeminiReview } from './ai-review';
@@ -92,7 +92,7 @@ export function publicJob({ gemini, closeoutGroup: _closeoutGroup, ...job }: Sto
 function batchPeriod(batch: Batch, data: RegistryData) {
   return batch.period ??
     periodFromAppointments(data.rows.filter(row => row.batchId === batch.id).map(row => row.cells[1])) ??
-    periodFromLabel(batch.sheet) ?? periodFromLabel(batch.name) ??
+    periodFromLabel(batch.sheet) ?? periodFromLabel(repairMojibakeFilename(batch.name)) ??
     bangkokPeriod(new Date(batch.createdAt));
 }
 
@@ -564,7 +564,7 @@ export class Pilot {
       return {
         batches: readyBatches.map(batch => {
           const { sourceId: _sourceId, ...display } = batch;
-          return { ...display, period: batchPeriod(batch, data) };
+          return { ...display, name: repairMojibakeFilename(display.name), period: batchPeriod(batch, data) };
         }),
         jobs: submittedJobs.map(job => {
           const matchedRow = data.rows.find(row => row.id === job.rowId);
