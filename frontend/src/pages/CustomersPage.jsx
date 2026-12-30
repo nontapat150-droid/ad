@@ -1,12 +1,15 @@
 import { useState } from 'react';
+import { Wrench, XCircle } from 'lucide-react';
 import Sidebar from '../components/Sidebar';
 import ThemeToggle from '../components/ThemeToggle';
 import ManualModal from '../components/ManualModal';
 import ManualHelpButton from '../components/ManualHelpButton';
+import { ImageLightbox } from '../fibre/components/ImageLightbox';
 import { useAuth } from '../context/AuthContext';
 import axios from '../api/axios';
 import { getImageUrl } from '../utils/imageUtils';
 import { getJobStatusBadgeClass, getJobStatusLabel } from '../constants/jobStatus';
+import '../styles/fibre.css';
 
 export default function CustomersPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -17,6 +20,7 @@ export default function CustomersPage() {
   const [loading, setLoading] = useState(false);
   const [customerData, setCustomerData] = useState(null);
   const [error, setError] = useState(null);
+  const [lightboxState, setLightboxState] = useState(null); // { images, index }
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -103,12 +107,16 @@ export default function CustomersPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
                   </div>
+                  <label htmlFor="customer-access-search" className="sr-only">
+                    ค้นหาลูกค้าด้วย Access Number หรือ NON
+                  </label>
                   <input 
+                    id="customer-access-search"
                     type="text" 
                     value={accessNo}
                     onChange={(e) => setAccessNo(e.target.value)}
                     placeholder="กรอกเลข Access Number เช่น 880xxxxxxx"
-                    className="w-full pl-11 pr-4 py-3.5 bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl focus:ring-2 focus:ring-[#A3E635]/40 focus:border-[#A3E635] outline-none text-[#1F2937] font-medium transition-all placeholder:text-[#9CA3AF]"
+                    className="w-full pl-11 pr-4 py-3.5 bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl focus:ring-2 focus:ring-[#A3E635]/40 focus:border-[#A3E635] outline-none text-[#1F2937] font-medium transition-all placeholder:text-slate-500 dark:placeholder:text-slate-400"
                     required
                   />
                 </div>
@@ -151,7 +159,7 @@ export default function CustomersPage() {
                     <path strokeLinecap="round" strokeLinejoin="round" d="M10 21h7a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v11m0 5l4.879-4.879m0 0a3 3 0 104.243-4.242 3 3 0 00-4.243 4.242z" />
                   </svg>
                 </div>
-                <h3 className="text-lg font-bold text-[#9CA3AF]">กรอกเลข Access Number หรือ NON เพื่อเริ่มค้นหา</h3>
+                <h3 className="text-lg font-bold text-slate-600 dark:text-slate-400">กรอกเลข Access Number หรือ NON เพื่อเริ่มค้นหา</h3>
               </div>
             )}
 
@@ -194,7 +202,7 @@ export default function CustomersPage() {
                   {/* Profile details */}
                   <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-8">
                     <div>
-                      <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#A3E635]" />
                         ข้อมูลพื้นที่ (Location)
                       </h3>
@@ -205,7 +213,7 @@ export default function CustomersPage() {
                       </div>
                     </div>
                     <div>
-                      <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                      <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#A3E635]" />
                         ข้อมูลบริการ (Service)
                       </h3>
@@ -254,7 +262,10 @@ export default function CustomersPage() {
                             {/* NoSN items (นับจำนวน ไม่มี SN) */}
                             {customerData.used_devices.filter(d => d.device_role === 'NoSN').length > 0 && (
                               <>
-                                <p className="text-xs font-bold text-blue-600 mb-2 mt-2">🔧 อุปกรณ์ติดตั้ง (นับจำนวน)</p>
+                                <p className="text-xs font-bold text-blue-700 dark:text-blue-400 mb-2 mt-2 flex items-center gap-1.5">
+                                  <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                                  อุปกรณ์ติดตั้ง (นับจำนวน)
+                                </p>
                                 {customerData.used_devices.filter(d => d.device_role === 'NoSN').map((d, idx) => (
                                   <InfoRow
                                     key={`used-nosn-${idx}`}
@@ -285,7 +296,7 @@ export default function CustomersPage() {
                         {customerData.install_device && (customerData.install_device.includes('\n') || customerData.install_device.includes('|') || customerData.install_device.includes(',')) ? (
                           <>
                             <div className="pt-2 border-t border-[#E5E7EB]">
-                              <p className="text-xs font-bold text-[#65a30d] mb-2">อุปกรณ์ที่ติดตั้งเพิ่มเติม</p>
+                              <p className="text-xs font-bold text-lime-700 dark:text-lime-400 mb-2">อุปกรณ์ที่ติดตั้งเพิ่มเติม</p>
                               {customerData.install_device.split(/[\n|,]/).map((line, idx) => {
                                 if (!line.trim()) return null;
                                 const colonIdx = line.indexOf(':');
@@ -322,8 +333,9 @@ export default function CustomersPage() {
                         {/* งานไม่จบ - แสดงเหตุผล */}
                         {customerData.latest_job_status === 'failed' && customerData.fail_reason && (
                           <div className="pt-2 border-t border-red-100 mt-1">
-                            <p className="text-xs font-bold text-red-600 mb-1 flex items-center gap-1">
-                              ❌ งานไม่จบ — สาเหตุ:
+                            <p className="text-xs font-bold text-red-700 dark:text-red-400 mb-1 flex items-center gap-1.5">
+                              <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              งานไม่จบ — สาเหตุ:
                             </p>
                             <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium">
                               {customerData.fail_reason}
@@ -341,7 +353,7 @@ export default function CustomersPage() {
                   {/* Dispatch Info */}
                   <div className="lg:col-span-1 bg-white rounded-xl border border-[#E5E7EB] p-6"
                     style={{ boxShadow: '0 1px 6px rgba(0,0,0,0.04)' }}>
-                    <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
                       </svg>
@@ -349,25 +361,25 @@ export default function CustomersPage() {
                     </h3>
                     <div className="space-y-4">
                       <div>
-                        <p className="text-xs text-[#9CA3AF] font-medium mb-1">ทีมที่รับมอบหมาย (Team)</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">ทีมที่รับมอบหมาย (Team)</p>
                         <p className="font-bold text-[#1F2937] bg-[#F9FAFB] px-3 py-2.5 rounded-lg border border-[#E5E7EB] text-sm">
                           {customerData.team_name || 'ยังไม่ระบุทีม'}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-[#9CA3AF] font-medium mb-1">ช่างหน้างาน (Field Engineer)</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">ช่างหน้างาน (Field Engineer)</p>
                         <p className="font-bold text-[#1F2937] bg-[#F9FAFB] px-3 py-2.5 rounded-lg border border-[#E5E7EB] text-sm">
                           {customerData.engineer_name || 'ยังไม่ระบุช่าง'}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-[#9CA3AF] font-medium mb-1">ผู้โทรนัดลูกค้า (Called Engineer)</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">ผู้โทรนัดลูกค้า (Called Engineer)</p>
                         <p className="text-sm text-[#374151]">
                           {customerData.called_engineer || '-'}
                         </p>
                       </div>
                       <div>
-                        <p className="text-xs text-[#9CA3AF] font-medium mb-1">SLA Status</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">SLA Status</p>
                         <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#A3E635]/10 text-[#374151] text-xs font-bold border border-[#A3E635]/25">
                           {customerData.sla_status || 'N/A'}
                         </span>
@@ -378,7 +390,7 @@ export default function CustomersPage() {
                   {/* Timeline */}
                   <div className="lg:col-span-2 bg-white rounded-xl border border-[#E5E7EB] p-6"
                     style={{ boxShadow: '0 1px 6px rgba(0,0,0,0.04)' }}>
-                    <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-6 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-6 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
@@ -414,14 +426,14 @@ export default function CustomersPage() {
                 {((customerData.remark && customerData.remark.trim() !== '' && customerData.remark !== 'null') || customerData.reject_reason || customerData.fail_reason) && (
                   <div className="bg-white rounded-xl border border-[#E5E7EB] p-6"
                     style={{ boxShadow: '0 1px 6px rgba(0,0,0,0.04)' }}>
-                    <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#A3E635]" />
                       บันทึกเพิ่มเติมจากช่าง
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                       {customerData.remark && customerData.remark.trim() !== '' && customerData.remark !== 'null' && (
                         <div>
-                          <p className="text-xs text-[#9CA3AF] font-bold mb-1.5">หมายเหตุ (Remark)</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 font-bold mb-1.5">หมายเหตุ (Remark)</p>
                           <p className="text-sm text-[#374151] bg-[#F9FAFB] p-3 rounded-xl border border-[#E5E7EB] whitespace-pre-wrap">{customerData.remark}</p>
                         </div>
                       )}
@@ -445,23 +457,30 @@ export default function CustomersPage() {
                 {customerData.entry_fee_image && (
                   <div className="bg-white rounded-xl border border-[#E5E7EB] p-6"
                     style={{ boxShadow: '0 1px 6px rgba(0,0,0,0.04)' }}>
-                    <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       หลักฐานค่าแรกเข้า (Entry Fee)
                     </h3>
                     <div className="flex flex-col sm:flex-row gap-6 items-start">
-                      <div className="w-full sm:w-64 h-64 border border-[#E5E7EB] rounded-xl overflow-hidden bg-[#F9FAFB] flex-shrink-0">
+                      <button
+                        type="button"
+                        aria-label="เปิดดูรูปหลักฐานค่าแรกเข้าขนาดเต็ม"
+                        onClick={() => setLightboxState({
+                          images: [{ url: getImageUrl(customerData.entry_fee_image, 'misc'), title: 'หลักฐานค่าแรกเข้า' }],
+                          index: 0,
+                        })}
+                        className="w-full sm:w-64 h-64 border border-[#E5E7EB] rounded-xl overflow-hidden bg-[#F9FAFB] flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 cursor-pointer"
+                      >
                         <img 
                           src={getImageUrl(customerData.entry_fee_image, 'misc')}
-                          alt="Entry Fee Proof" 
-                          className="w-full h-full object-cover hover:object-contain transition-all cursor-pointer"
-                          onClick={() => window.open(getImageUrl(customerData.entry_fee_image, 'misc'), '_blank')}
+                          alt="หลักฐานค่าแรกเข้า" 
+                          className="w-full h-full object-cover hover:object-contain transition-all"
                         />
-                      </div>
+                      </button>
                       <div>
-                        <p className="text-xs text-[#9CA3AF] font-medium mb-1">วันที่อัปโหลด</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 font-medium mb-1">วันที่อัปโหลด</p>
                         <p className="text-[#1F2937] font-bold mb-4">{formatDate(customerData.entry_fee_updated_at)}</p>
                         <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-100">
                           <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -478,20 +497,31 @@ export default function CustomersPage() {
                 {customerData.completion_images && customerData.completion_images.length > 0 && (
                   <div className="bg-white rounded-xl border border-[#E5E7EB] p-6"
                     style={{ boxShadow: '0 1px 6px rgba(0,0,0,0.04)' }}>
-                    <h3 className="text-xs font-bold text-[#65a30d] uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-lime-700 dark:text-lime-400 uppercase tracking-wider mb-4 pb-2 border-b border-[#E5E7EB] flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#A3E635]" />
                       รูปภาพหลักฐานปิดงาน (Evidence Images)
                     </h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                       {customerData.completion_images.map((img, idx) => (
-                        <div key={idx} className="aspect-square border border-[#E5E7EB] rounded-xl overflow-hidden bg-[#F9FAFB] shadow-sm">
+                        <button
+                          type="button"
+                          key={idx}
+                          aria-label={`เปิดดูรูปหลักฐานปิดงานที่ ${idx + 1}`}
+                          onClick={() => setLightboxState({
+                            images: customerData.completion_images.map((item, i) => ({
+                              url: getImageUrl(item, 'job_evidence'),
+                              title: `รูปภาพหลักฐานปิดงาน ${i + 1}`,
+                            })),
+                            index: idx,
+                          })}
+                          className="aspect-square border border-[#E5E7EB] rounded-xl overflow-hidden bg-[#F9FAFB] shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 cursor-pointer"
+                        >
                           <img 
                             src={getImageUrl(img, 'job_evidence')}
-                            alt={`Evidence ${idx + 1}`} 
-                            className="w-full h-full object-cover hover:scale-105 transition-transform cursor-pointer"
-                            onClick={() => window.open(getImageUrl(img, 'job_evidence'), '_blank')}
+                            alt={`หลักฐานปิดงาน ${idx + 1}`} 
+                            className="w-full h-full object-cover hover:scale-105 transition-transform"
                           />
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -510,6 +540,17 @@ export default function CustomersPage() {
         userRoles={userRoles}
         pageName="customers"
       />
+      {lightboxState && (
+        <div className="fibre-scope" style={{ minHeight: 0, background: 'transparent' }}>
+          <ImageLightbox
+            image={null}
+            images={lightboxState.images}
+            index={lightboxState.index}
+            onNavigate={(nextIndex) => setLightboxState((prev) => (prev ? { ...prev, index: nextIndex } : prev))}
+            onClose={() => setLightboxState(null)}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -518,7 +559,7 @@ export default function CustomersPage() {
 function InfoRow({ label, value }) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-4">
-      <span className="text-sm font-medium text-[#9CA3AF] w-32 shrink-0">{label}:</span>
+      <span className="text-sm font-medium text-slate-600 dark:text-slate-400 w-32 shrink-0">{label}:</span>
       <span className="text-sm text-[#1F2937] font-semibold whitespace-pre-wrap">{value || '-'}</span>
     </div>
   );
@@ -532,13 +573,13 @@ function TimelineItem({ title, time, desc, active }) {
       }`}
         style={active ? { boxShadow: '0 0 0 3px rgba(163,230,53,0.2)' } : {}}
       />
-      <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between mb-1 ${active ? 'opacity-100' : 'opacity-40'}`}>
+      <div className={`flex flex-col sm:flex-row sm:items-center sm:justify-between mb-1 ${active ? 'opacity-100' : 'opacity-60'}`}>
         <h4 className="font-bold text-[#1F2937] text-sm">{title}</h4>
-        <span className={`text-xs font-semibold px-2 py-1 rounded-md mt-1 sm:mt-0 ${
-          active ? 'text-[#374151] bg-[#A3E635]/15 border border-[#A3E635]/25' : 'text-[#9CA3AF] bg-[#F3F4F6]'
+        <span className={`text-xs font-semibold tabular-nums px-2 py-1 rounded-md mt-1 sm:mt-0 ${
+          active ? 'text-[#374151] bg-[#A3E635]/15 border border-[#A3E635]/25' : 'text-slate-600 dark:text-slate-400 bg-[#F3F4F6]'
         }`}>{time}</span>
       </div>
-      <p className={`text-sm ${active ? 'text-[#6B7280]' : 'text-[#9CA3AF]'}`}>{desc}</p>
+      <p className={`text-sm ${active ? 'text-slate-700 dark:text-slate-300' : 'text-slate-600 dark:text-slate-400'}`}>{desc}</p>
     </div>
   );
 }

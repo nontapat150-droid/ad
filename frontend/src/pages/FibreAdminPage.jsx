@@ -7,6 +7,13 @@ import '../styles/fibre.css';
 import api from '../api/axios';
 import Sidebar from '../components/Sidebar';
 import ThemeToggle from '../components/ThemeToggle';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { EvidenceReport } from '../fibre/components/EvidenceReport';
 import { ImageLightbox } from '../fibre/components/ImageLightbox';
 import { Messages } from '../fibre/components/Messages';
@@ -53,6 +60,99 @@ const jobTabs = [
 
 const VALID_VIEWS = new Set(['jobs', 'files', 'exports', 'settings']);
 const VALID_STATUSES = new Set(['all', 'waiting_review', 'needs_review', 'closed', 'late', 'unclosed', 'pending_match']);
+const STATUS_TABS = [
+  ['all', 'ทั้งหมด'],
+  ['waiting_review', 'รอตรวจ'],
+  ['needs_review', 'AI เตือน'],
+  ['closed', 'ปิดแล้ว'],
+  ['late', 'ล่าช้า'],
+  ['unclosed', 'ยังไม่ปิด'],
+  ['pending_match', 'ไม่พบในระบบ'],
+];
+const PAGE_SIZE_OPTIONS = [25, 50, 100];
+
+const EXCEL_GROUPS = [
+  { id: 'customer', title: 'ข้อมูลลูกค้าและนัดหมาย' },
+  { id: 'optical', title: 'สัญญาณและระยะสาย' },
+  { id: 'equipment', title: 'อุปกรณ์ (S/N & ส่งคืน)' },
+  { id: 'billing', title: 'ค่าใช้จ่ายและหมายเหตุ' },
+];
+const OPTICAL_INDICES = new Set([19, 20, 21, 28, 29, 30, 31]);
+const EQUIPMENT_INDICES = new Set([14, 25, 26, 32, 33, 34, 35, 36, 37, 38, 44]);
+const BILLING_INDICES = new Set([13, 16, 17, 18, 22, 24, 27, 40, 41, 42, 43]);
+
+function classifyExcelEntry(entry) {
+  if (OPTICAL_INDICES.has(entry.index)) return 'optical';
+  if (EQUIPMENT_INDICES.has(entry.index)) return 'equipment';
+  if (BILLING_INDICES.has(entry.index)) return 'billing';
+  const label = String(entry.label || '').toLowerCase();
+  if (/l2|l3|สาย|patch|roll|dbm|สัญญาณ/u.test(label)) return 'optical';
+  if (/mesh|camera|playbox|onu|router|ata|ซิม|sim|s\/n|ส่งคืน|อุปกรณ์|wi-?fi|non บนอุปกรณ์/u.test(label)) return 'equipment';
+  if (/ราคา|ค่าแรกเข้า|บิล|หมายเหตุ|ขาย|ส่วนกลาง|ล่าช้า|เกินกำหนด|3bb|ภายใน|ppbord|เช็กอิน|เช็คอิน/u.test(label)) return 'billing';
+  return 'customer';
+}
+
+function groupExcelEntries(entries) {
+  const buckets = { customer: [], optical: [], equipment: [], billing: [] };
+  for (const entry of entries) {
+    buckets[classifyExcelEntry(entry)].push(entry);
+  }
+  return EXCEL_GROUPS
+    .map((group) => ({ ...group, entries: buckets[group.id] }))
+    .filter((group) => group.entries.length > 0);
+}
+
+function parseSortableTime(value) {
+  if (value === null || value === undefined || value === '') return 0;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function renderStatusBadges(item) {
+  let primaryVariant = 'neutral';
+  let primaryLabel = 'ยังไม่ปิดงาน';
+  if (item.source === 'job') {
+    if (item.state === 'pending_match') {
+      primaryVariant = 'destructive';
+      primaryLabel = 'ไม่พบในระบบ';
+    } else if (item.state === 'reviewed') {
+      primaryVariant = 'success';
+      primaryLabel = 'ตรวจแล้ว';
+    } else {
+      primaryVariant = 'info';
+      primaryLabel = 'รอตรวจ';
+    }
+  } else if (item.closedInExcel) {
+    primaryVariant = 'excel';
+    primaryLabel = 'ปิดแล้ว (Excel)';
+  }
+
+  return (
+    <div className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge variant={primaryVariant}>{primaryLabel}</Badge>
+      {item.needsReview && <Badge variant="warning">AI เตือน</Badge>}
+      {item.late && <Badge variant="late">ล่าช้า</Badge>}
+      {item.duplicateOrderNo && <Badge variant="destructive">Order ซ้ำ!</Badge>}
+    </div>
+  );
+}
+
+function renderDetailHeaderBadges(detail) {
+  const unified = deriveJobStatus(detail.job, detail.gemini);
+  const state = detail.job.state;
+  const primaryVariant = state === 'pending_match' ? 'destructive' : state === 'reviewed' ? 'success' : 'info';
+  const primaryLabel = state === 'pending_match' ? 'ไม่พบในระบบ' : state === 'reviewed' ? 'ตรวจแล้ว' : 'รอตรวจ';
+  const showAiWarn = state !== 'reviewed' && (unified === 'NEEDS_REVIEW' || Boolean(detail.gemini?.needsReview));
+  return (
+    <div className="inline-flex flex-wrap items-center gap-1.5" aria-label={`สถานะ: ${JOB_STATUS_LABELS[unified]}`}>
+      <Badge variant={primaryVariant}>{primaryLabel}</Badge>
+      {showAiWarn && <Badge variant="warning">AI เตือน</Badge>}
+      {detail.late && <Badge variant="late">ล่าช้า</Badge>}
+      {detail.duplicateOrderJobs?.length > 0 && <Badge variant="destructive">Order ซ้ำ!</Badge>}
+    </div>
+  );
+}
 
 function readInitialQuery() {
   const params = new URLSearchParams(window.location.search);
@@ -63,11 +163,13 @@ function readInitialQuery() {
   if (d === 'today') dateFilter = bangkokToday(0);
   else if (d === 'yesterday') dateFilter = bangkokToday(-1);
   else if (d && /^\d{4}-\d{2}-\d{2}$/u.test(d)) dateFilter = d;
+  const search = params.get('q') ?? '';
   return {
     view: VALID_VIEWS.has(v) ? v : 'jobs',
     status: VALID_STATUSES.has(s) ? s : 'all',
-    search: params.get('q') ?? '',
+    search,
     dateFilter,
+    searchAllMonths: Boolean(search.trim() || dateFilter),
     selectedTechTeam: params.get('team') ?? '',
     initialJobId: (!v || v === 'jobs') ? params.get('job') : null,
   };
@@ -99,7 +201,14 @@ export default function FibreAdminPage() {
   const [search, setSearch] = useState(initialQuery.search);
   const [status, setStatus] = useState(initialQuery.status);
   const [dateFilter, setDateFilter] = useState(initialQuery.dateFilter);
+  const [dateField, setDateField] = useState('appointment');
+  const [searchAllMonths, setSearchAllMonths] = useState(initialQuery.searchAllMonths);
+  const [sortBy, setSortBy] = useState('priority');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [selectedTechTeam, setSelectedTechTeam] = useState(initialQuery.selectedTechTeam);
+  const [unclosedPopoverOpen, setUnclosedPopoverOpen] = useState(false);
+  const [showEmptyRowFields, setShowEmptyRowFields] = useState(false);
   const [urlSynced, setUrlSynced] = useState(() => !initialQuery.initialJobId);
   const [busy, setBusy] = useState('');
   const [file, setFile] = useState(null);
@@ -302,6 +411,7 @@ export default function FibreAdminPage() {
       setImageRetry(0);
       setLightboxOpen(false);
       setRejectOpen(false);
+      setShowEmptyRowFields(false);
       setRowDetail(next);
       setShowDetail(true);
       requestAnimationFrame(() => detailAnchor.current?.focus());
@@ -756,41 +866,55 @@ export default function FibreAdminPage() {
   const query = deferredSearch.trim().toLowerCase();
   const nonQuery = normalizeNonCode(query);
   const targetYmd = dateFilter;
-  const matchesDate = (appointment) => !targetYmd || bangkokYmd(appointment) === targetYmd;
-  const jobScope = (query || targetYmd) ? (dashboard.jobs || []) : scopedJobs;
+  const hasScopeOverride = Boolean(query || targetYmd);
+  const effectiveAllMonths = hasScopeOverride && searchAllMonths;
+
+  const matchesDate = (appointment, submittedAt) => {
+    if (!targetYmd) return true;
+    const matchAppt = bangkokYmd(appointment) === targetYmd;
+    const matchSub = submittedAt ? bangkokYmd(submittedAt) === targetYmd : false;
+    if (dateField === 'submitted') return matchSub;
+    if (dateField === 'both') return matchAppt || matchSub;
+    return matchAppt;
+  };
+
+  const jobScope = effectiveAllMonths ? (dashboard.jobs || []) : scopedJobs;
 
   const matchesJobQuery = (item) => (!query || [
     item.orderNo, item.ttNo ?? '', item.accessNumber, item.customer,
     item.techTeam ?? '', item.ownerName ?? '', item.remark ?? '', item.returnedEquipment ?? '',
   ].some((value) => String(value).toLowerCase().includes(query))
     || Boolean(nonQuery && item.nonCodes?.some((code) => code.includes(nonQuery))))
-    && matchesDate(item.appointment);
+    && matchesDate(item.appointment, item.submittedAt);
 
-  const matchesExcelQuery = (item) => ((query || targetYmd) ? true : (!scope || batchIds.has(item.batchId)))
+  const matchesExcelQuery = (item) => (effectiveAllMonths ? true : (!scope || batchIds.has(item.batchId)))
     && (!query || [
       item.orderNo, item.accessNumber, item.customer, item.techTeam, item.remark, item.returnedEquipment,
     ].some((value) => String(value || '').toLowerCase().includes(query)))
-    && matchesDate(item.appointment);
+    && matchesDate(item.appointment, null);
 
-  const matchedJobs = jobScope.filter(matchesJobQuery);
-  const scopedUnclosed = (dashboard.unclosed ?? []).filter(matchesExcelQuery);
-  const scopedExcelClosed = (dashboard.excelClosed ?? []).filter(matchesExcelQuery);
+  // Pre-team-filtered sets feed the team dropdown and unclosed-by-team popover so all teams remain selectable
+  const preTeamJobs = jobScope.filter(matchesJobQuery);
+  const preTeamUnclosed = (dashboard.unclosed ?? []).filter(matchesExcelQuery);
+  const preTeamExcelClosed = (dashboard.excelClosed ?? []).filter(matchesExcelQuery);
+
   const unclosedCounts = new Map();
-  for (const item of scopedUnclosed) unclosedCounts.set(item.techTeam, (unclosedCounts.get(item.techTeam) ?? 0) + 1);
+  for (const item of preTeamUnclosed) {
+    const teamName = item.techTeam || 'ไม่ระบุทีม';
+    unclosedCounts.set(teamName, (unclosedCounts.get(teamName) ?? 0) + 1);
+  }
   const unclosedByTech = [...unclosedCounts.entries()].sort((a, b) => b[1] - a[1]);
   const allTechTeams = Array.from(new Set([
-    ...matchedJobs.map((item) => item.techTeam || '').filter(Boolean),
-    ...scopedUnclosed.map((item) => item.techTeam).filter(Boolean),
-    ...scopedExcelClosed.map((item) => item.techTeam).filter(Boolean),
+    ...preTeamJobs.map((item) => item.techTeam || '').filter(Boolean),
+    ...preTeamUnclosed.map((item) => item.techTeam || '').filter(Boolean),
+    ...preTeamExcelClosed.map((item) => item.techTeam || '').filter(Boolean),
   ])).sort((a, b) => a.localeCompare(b, 'th'));
 
-  const jobStatusLabel = (item) => {
-    const dupSuffix = item.duplicateOrderNo ? ' · Order ซ้ำ!' : '';
-    if (item.state === 'pending_match') return 'ไม่พบงานในระบบ' + dupSuffix;
-    if (item.state === 'reviewed') return (item.late ? 'ตรวจแล้ว (ล่าช้า)' : 'ตรวจแล้ว') + dupSuffix;
-    if (item.needsReview) return (item.late ? 'รอตรวจ · AI เตือน (ล่าช้า)' : 'รอตรวจ · AI เตือน') + dupSuffix;
-    return (item.late ? 'รอตรวจ (ล่าช้า)' : 'รอตรวจ') + dupSuffix;
-  };
+  // Apply selectedTechTeam BEFORE computing KPIs so KPI cards always match the table 100%
+  const matchTeam = (item) => !selectedTechTeam || (item.techTeam || 'ไม่ระบุทีม') === selectedTechTeam || item.techTeam === selectedTechTeam;
+  const matchedJobs = preTeamJobs.filter(matchTeam);
+  const scopedUnclosed = preTeamUnclosed.filter(matchTeam);
+  const scopedExcelClosed = preTeamExcelClosed.filter(matchTeam);
 
   const waitingReviewJobs = matchedJobs.filter((item) => item.state === 'submitted');
   const needsReviewJobs = waitingReviewJobs.filter((item) => item.needsReview);
@@ -800,42 +924,55 @@ export default function FibreAdminPage() {
   const excelClosedLate = scopedExcelClosed.filter((item) => Boolean(item.late));
   const pendingMatchJobs = matchedJobs.filter((item) => item.state === 'pending_match');
 
+  const webClosedCount = reviewedOnTime.length + webClosedLate.length;
+  const excelClosedCount = excelClosedOnTime.length + excelClosedLate.length;
+  const closedTotalCount = webClosedCount + excelClosedCount;
+  const lateTotalCount = webClosedLate.length + excelClosedLate.length;
+  const grandTotalCount = matchedJobs.length + scopedUnclosed.length + scopedExcelClosed.length;
+  const completionPct = grandTotalCount > 0 ? Math.round((closedTotalCount / grandTotalCount) * 100) : 0;
+
   const toUnifiedJob = (item) => ({
     key: `job-${item.id}`,
+    source: 'job',
     jobId: item.id,
+    state: item.state,
+    closedInExcel: false,
+    needsReview: Boolean(item.state === 'submitted' && item.needsReview),
+    late: Boolean(item.late),
+    duplicateOrderNo: Boolean(item.duplicateOrderNo),
     nonLabel: item.nonCodes?.join(', ') || item.accessNumber || 'เปิดงาน',
     nonCodes: item.nonCodes || [],
     orderNo: item.orderNo,
     customer: item.customer,
     techTeam: item.techTeam || '',
     ownerName: item.ownerName || '',
-    statusClass: item.state === 'pending_match'
-      ? 'pending_match'
-      : item.state === 'reviewed'
-        ? (item.late ? 'late' : 'closed')
-        : item.needsReview ? 'needs_review' : 'waiting',
-    statusLabel: jobStatusLabel(item),
     appointment: item.appointment,
+    submittedAt: item.submittedAt || '',
     remark: item.remark || '',
     returnedEquipment: item.returnedEquipment || '',
-    evidenceCount: item.evidenceCount,
+    evidenceCount: item.evidenceCount ?? 0,
     priority: item.state === 'pending_match' ? 0 : item.state === 'submitted' ? (item.needsReview ? 1 : item.late ? 3 : 2) : 4,
   });
 
   const toUnifiedExcel = (item, closed) => ({
     key: `${closed ? 'closed' : 'unclosed'}-${item.id}`,
+    source: 'excel',
     rowId: item.id,
+    state: closed ? 'excel_closed' : 'unclosed',
+    closedInExcel: closed,
+    needsReview: false,
+    late: Boolean(item.late),
+    duplicateOrderNo: false,
     nonLabel: item.accessNumber || '—',
     nonCodes: item.accessNumber ? [normalizeNonCode(item.accessNumber)].filter(Boolean) : [],
     orderNo: item.orderNo,
     customer: item.customer,
-    techTeam: item.techTeam,
+    techTeam: item.techTeam || '',
     ownerName: '',
-    statusClass: closed ? (item.late ? 'late' : 'closed') : 'unclosed',
-    statusLabel: closed ? (item.late ? 'ปิดงาน(ล่าช้า)' : 'ปิดงานแล้ว') : 'ยังไม่ปิดงาน',
     appointment: item.appointment,
-    remark: item.remark,
-    returnedEquipment: item.returnedEquipment,
+    submittedAt: '',
+    remark: item.remark || '',
+    returnedEquipment: item.returnedEquipment || '',
     evidenceCount: null,
     priority: closed ? 6 : 5,
   });
@@ -852,17 +989,74 @@ export default function FibreAdminPage() {
     ...scopedUnclosed.map((item) => toUnifiedExcel(item, false)),
     ...scopedExcelClosed.map((item) => toUnifiedExcel(item, true)),
   ];
-  if (selectedTechTeam) unifiedRows = unifiedRows.filter((row) => row.techTeam === selectedTechTeam);
+
   unifiedRows.sort((a, b) => {
     if (nonQuery) {
       const diff = Number(b.nonCodes.includes(nonQuery)) - Number(a.nonCodes.includes(nonQuery));
       if (diff) return diff;
     }
-    return a.priority - b.priority;
+    if (sortBy === 'appointment_desc') return parseSortableTime(b.appointment) - parseSortableTime(a.appointment) || a.priority - b.priority;
+    if (sortBy === 'appointment_asc') {
+      const ta = parseSortableTime(a.appointment) || Number.MAX_SAFE_INTEGER;
+      const tb = parseSortableTime(b.appointment) || Number.MAX_SAFE_INTEGER;
+      return ta - tb || a.priority - b.priority;
+    }
+    if (sortBy === 'submitted_desc') return parseSortableTime(b.submittedAt) - parseSortableTime(a.submittedAt) || a.priority - b.priority;
+    return a.priority - b.priority || parseSortableTime(b.appointment) - parseSortableTime(a.appointment);
   });
+
+  const totalPages = Math.max(1, Math.ceil(unifiedRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedRows = unifiedRows.slice(pageStart, pageStart + pageSize);
 
   const jobIdsInQueue = unifiedRows.flatMap((item) => (item.jobId ? [item.jobId] : []));
   const currentQueueIndex = detail ? jobIdsInQueue.indexOf(detail.job.id) : -1;
+  const activeUnifiedKey = detail ? `job-${detail.job.id}`
+    : rowDetail ? (unifiedRows.find((item) => item.rowId === rowDetail.row.id)?.key ?? '')
+    : '';
+  const currentUnifiedIndex = activeUnifiedKey ? unifiedRows.findIndex((item) => item.key === activeUnifiedKey) : -1;
+
+  const openUnifiedItem = (item) => {
+    if (!item) return;
+    if (item.jobId) void openDetail(item.jobId, true, true);
+    else if (item.rowId) void openRowDetail(item.rowId);
+  };
+
+  const statusCounts = {
+    all: grandTotalCount,
+    waiting_review: waitingReviewJobs.length,
+    needs_review: needsReviewJobs.length,
+    closed: reviewedOnTime.length + excelClosedOnTime.length,
+    late: lateTotalCount,
+    unclosed: scopedUnclosed.length,
+    pending_match: pendingMatchJobs.length,
+  };
+
+  const hasActiveFilters = Boolean(query || status !== 'all' || dateFilter || selectedTechTeam || dateField !== 'appointment');
+  const clearAllFilters = () => {
+    setSearch('');
+    setStatus('all');
+    setDateFilter('');
+    setDateField('appointment');
+    setSelectedTechTeam('');
+    setSearchAllMonths(false);
+    setPage(1);
+  };
+
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    if (value.trim() && !search.trim()) setSearchAllMonths(true);
+    else if (!value.trim() && !dateFilter) setSearchAllMonths(false);
+    setPage(1);
+  };
+
+  const handleDateFilterChange = (value) => {
+    setDateFilter(value);
+    if (value && !dateFilter) setSearchAllMonths(true);
+    else if (!value && !search.trim()) setSearchAllMonths(false);
+    setPage(1);
+  };
   const selected = monthBatches.find((batch) => batch.id === selectedBatch);
   const receivingPeriod = dashboard.batches?.find((batch) => batch.active)?.period;
   const pictures = detail?.job?.evidence?.filter((item) => item.state === 'ready') ?? [];
@@ -1407,13 +1601,14 @@ export default function FibreAdminPage() {
                   </>
                 )}
 
-                {view === 'jobs' && !anyDetailOpen && (
+                {view === 'jobs' && (
                   <>
+                    {/* Tier 1: Compact Header + Grand Total & Summary KPI Strip */}
                     <section className="panel jobs-overview" aria-labelledby="job-list-title">
                       <div className="page-heading">
                         <div>
                           <h1 id="job-list-title">รายการงาน</h1>
-                          <p>แสดงงานที่ช่างส่งแบบเรียลไทม์ ค้นหาเลข NON และเปิดดูรูปได้ทันที</p>
+                          <p>ติดตามงานที่ช่างส่ง ตรวจสอบยอดปิดงาน และค้นหาย้อนหลังได้ในหน้าเดียว</p>
                         </div>
                         <div className="admin-live-controls">
                           <button
@@ -1440,226 +1635,402 @@ export default function FibreAdminPage() {
                           </button>
                         </div>
                       </div>
-                      <div className="jobs-search">
-                        <label className="search">
-                          <Search size={20} aria-hidden="true" />
-                          <input
-                            type="search"
-                            name="q"
-                            autoComplete="off"
-                            spellCheck={false}
-                            aria-label="ค้นหาเลข NON เลขงาน ชื่อลูกค้า หรือชื่อช่าง"
-                            placeholder="ค้นหาเลข NON (880/888), Order No., ชื่อลูกค้า หรือชื่อช่าง…"
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                          />
-                        </label>
-                        {(query || targetYmd) && <span className="search-scope">ค้นหาทุกเดือน</span>}
-                      </div>
-                      <div className="admin-date-filters" role="group" aria-label="กรองตามเวลานัด">
-                        {[['', 'ทุกวัน'], [bangkokToday(0), 'วันนี้'], [bangkokToday(-1), 'เมื่อวาน']].map(([value, label]) => (
-                          <button
-                            key={label}
-                            type="button"
-                            className={`date-pill${dateFilter === value ? ' active' : ''}`}
-                            aria-pressed={dateFilter === value}
-                            onClick={() => setDateFilter(value)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                        <input
-                          type="date"
-                          aria-label="กรองตามเวลานัดจาก Excel"
-                          title="กรองตามเวลานัดจาก Excel"
-                          className="date-pill"
-                          value={dateFilter}
-                          onChange={(event) => setDateFilter(event.target.value)}
-                        />
-                        {needsReviewJobs.length > 0 && (
-                          <button
-                            type="button"
-                            className={`date-pill${status === 'needs_review' ? ' active' : ''}`}
-                            aria-pressed={status === 'needs_review'}
-                            onClick={() => setStatus((value) => (value === 'needs_review' ? 'all' : 'needs_review'))}
-                          >
-                            <AlertTriangle size={14} aria-hidden="true" /> AI เตือนตรวจสอบ ({needsReviewJobs.length})
-                          </button>
-                        )}
-                      </div>
-                      {monthPicker && <div className="period-bar">{monthPicker}</div>}
                     </section>
 
-                    <div className="metrics" role="group" aria-label="กรองตามสถานะ">
-                      <button
-                        type="button"
-                        className="metric"
-                        onClick={() => setStatus((value) => (value === 'waiting_review' ? 'all' : 'waiting_review'))}
-                        aria-pressed={status === 'waiting_review'}
-                      >
-                        <span className="metric-icon"><ClipboardCheck size={19} aria-hidden="true" /></span>
-                        <span className="metric-label">รอตรวจ</span>
-                        <strong>{loaded ? waitingReviewJobs.length : '—'}</strong>
-                      </button>
-                      <button
-                        type="button"
-                        className="metric green"
-                        onClick={() => setStatus((value) => (value === 'closed' ? 'all' : 'closed'))}
-                        aria-pressed={status === 'closed'}
-                      >
-                        <span className="metric-icon"><CircleCheck size={19} aria-hidden="true" /></span>
-                        <span className="metric-label">ตรวจแล้ว / ปิดงานแล้ว</span>
-                        <strong>{loaded ? reviewedOnTime.length + excelClosedOnTime.length : '—'}</strong>
-                      </button>
-                      <button
-                        type="button"
-                        className="metric rose"
-                        onClick={() => setStatus((value) => (value === 'late' ? 'all' : 'late'))}
-                        aria-pressed={status === 'late'}
-                      >
-                        <span className="metric-icon"><Clock size={19} aria-hidden="true" /></span>
-                        <span className="metric-label">ปิดงาน(ล่าช้า)</span>
-                        <strong>{loaded ? webClosedLate.length + excelClosedLate.length : '—'}</strong>
-                      </button>
-                      <button
-                        type="button"
-                        className="metric amber"
-                        onClick={() => setStatus((value) => (value === 'unclosed' ? 'all' : 'unclosed'))}
-                        aria-pressed={status === 'unclosed'}
-                      >
-                        <span className="metric-icon"><Clock size={19} aria-hidden="true" /></span>
-                        <span className="metric-label">ยังไม่ปิดงาน</span>
-                        <strong>{loaded ? scopedUnclosed.length : '—'}</strong>
-                      </button>
-                      <button
-                        type="button"
-                        className="metric orange"
-                        onClick={() => setStatus((value) => (value === 'pending_match' ? 'all' : 'pending_match'))}
-                        aria-pressed={status === 'pending_match'}
-                      >
-                        <span className="metric-icon"><Link2 size={19} aria-hidden="true" /></span>
-                        <span className="metric-label">ไม่พบงานในระบบ</span>
-                        <strong>{loaded ? pendingMatchJobs.length : '—'}</strong>
-                      </button>
-                    </div>
-
-                    {loaded && unclosedByTech.length > 0 && (
-                      <section className="panel unclosed-summary" aria-label="สรุปช่างที่ยังไม่ปิดงาน">
-                        <div className="unclosed-summary-head">
-                          <strong>ช่างที่ยังไม่ปิดงาน ({scopedUnclosed.length} งาน)</strong>
-                          <span className="muted">กดชื่อช่างเพื่อดูรายการที่ค้าง</span>
+                    <Card className="p-4 sm:p-5 bg-card border-border w-full" aria-label="สรุปยอดงาน">
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="flex flex-col gap-2 min-w-[230px]">
+                          <div className="flex items-baseline gap-2.5 flex-wrap">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">งานทั้งหมด</span>
+                            <strong className="text-3xl font-bold leading-none text-foreground kpi-number tabular-nums">
+                              {loaded ? grandTotalCount.toLocaleString('th-TH') : '—'}
+                            </strong>
+                            {loaded && selectedTechTeam && (
+                              <Badge variant="outline" className="text-[11px]">ทีม: {selectedTechTeam}</Badge>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                            <span>ปิดแล้ว {loaded ? `${closedTotalCount.toLocaleString('th-TH')} / ${grandTotalCount.toLocaleString('th-TH')}` : '—'}</span>
+                            <span className="font-semibold text-foreground">{loaded ? `${completionPct}%` : ''}</span>
+                          </div>
+                          <div className="h-2 w-full rounded-full bg-muted overflow-hidden" role="progressbar" aria-valuenow={completionPct} aria-valuemin={0} aria-valuemax={100} aria-label="สัดส่วนปิดงานแล้ว">
+                            <div
+                              className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-[width] duration-300"
+                              style={{ width: `${loaded ? completionPct : 0}%` }}
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
+                              ปิดผ่านเว็บ (มีรูป) <strong className="text-foreground font-semibold">{loaded ? webClosedCount.toLocaleString('th-TH') : '—'}</strong>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-slate-500" aria-hidden="true" />
+                              ปิดใน Excel <strong className="text-foreground font-semibold">{loaded ? excelClosedCount.toLocaleString('th-TH') : '—'}</strong>
+                            </span>
+                          </div>
                         </div>
-                        <div className="unclosed-tech-list">
-                          {unclosedByTech.map(([team, count]) => (
-                            <button
-                              key={team}
-                              type="button"
-                              className={`tech-unclosed-chip${status === 'unclosed' && selectedTechTeam === team ? ' active' : ''}`}
-                              onClick={() => {
-                                if (status === 'unclosed' && selectedTechTeam === team) {
-                                  setSelectedTechTeam('');
-                                } else {
-                                  setStatus('unclosed');
-                                  setSelectedTechTeam(team);
-                                }
-                              }}
-                            >
-                              <span>{team}</span>
-                              <b>{count}</b>
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
 
-                    <section className="panel queue-panel">
-                      <div className="queue-heading">
-                        <h2 aria-live="polite">
-                          {status === 'waiting_review' ? 'รอตรวจ'
-                            : status === 'needs_review' ? 'รอตรวจ · AI เตือน'
-                            : status === 'unclosed' ? 'ยังไม่ปิดงาน'
-                            : status === 'closed' ? 'ตรวจแล้ว / ปิดงานแล้ว'
-                            : status === 'late' ? 'ปิดงาน(ล่าช้า)'
-                            : status === 'pending_match' ? 'ไม่พบงานในระบบ'
-                            : 'รายการงานทั้งหมด'}
-                          {selectedTechTeam ? ` · ${selectedTechTeam}` : ''}{' '}
-                          {loaded && <span>{unifiedRows.length} งาน</span>}
-                        </h2>
-                        <div className="queue-controls">
-                          {(query || status !== 'all' || dateFilter || selectedTechTeam) && (
-                            <button
-                              type="button"
-                              className="button secondary"
-                              onClick={() => { setSearch(''); setStatus('all'); setDateFilter(''); setSelectedTechTeam(''); }}
-                            >
-                              ล้างตัวกรอง
-                            </button>
-                          )}
-                          {allTechTeams.length > 0 && (
-                            <label className="select-icon">
-                              <ListFilter size={16} aria-hidden="true" />
-                              <select aria-label="ทีมช่าง" value={selectedTechTeam} onChange={(event) => setSelectedTechTeam(event.target.value)}>
-                                <option value="">ทุกทีมช่าง</option>
-                                {allTechTeams.map((team) => <option key={team} value={team}>{team}</option>)}
-                              </select>
-                            </label>
-                          )}
-                          <label className="select-icon">
-                            <ListFilter size={16} aria-hidden="true" />
-                            <select aria-label="สถานะงาน" value={status} onChange={(event) => setStatus(event.target.value)}>
-                              <option value="all">ทุกสถานะ</option>
-                              <option value="waiting_review">รอตรวจ</option>
-                              <option value="needs_review">รอตรวจ · AI เตือน</option>
-                              <option value="closed">ตรวจแล้ว / ปิดงานแล้ว</option>
-                              <option value="late">ปิดงาน(ล่าช้า)</option>
-                              <option value="unclosed">ยังไม่ปิดงาน</option>
-                              <option value="pending_match">ไม่พบงานในระบบ</option>
-                            </select>
-                          </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 flex-1" role="group" aria-label="กรองตามสถานะ">
+                          {[
+                            { key: 'waiting_review', label: 'รอตรวจ', value: waitingReviewJobs.length, tone: 'text-sky-700 dark:text-sky-300', ring: 'border-sky-300 bg-sky-50/70 dark:bg-sky-950/40 dark:border-sky-700', Icon: ClipboardCheck },
+                            { key: 'needs_review', label: 'AI เตือน', value: needsReviewJobs.length, tone: 'text-amber-800 dark:text-amber-300', ring: 'border-amber-300 bg-amber-50/70 dark:bg-amber-950/40 dark:border-amber-700', Icon: AlertTriangle },
+                            { key: 'closed', label: 'ปิดตรงเวลา', value: reviewedOnTime.length + excelClosedOnTime.length, tone: 'text-emerald-700 dark:text-emerald-300', ring: 'border-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/40 dark:border-emerald-700', Icon: CircleCheck },
+                            { key: 'late', label: 'ล่าช้า', value: lateTotalCount, tone: 'text-orange-700 dark:text-orange-300', ring: 'border-orange-300 bg-orange-50/70 dark:bg-orange-950/40 dark:border-orange-700', Icon: Clock },
+                            { key: 'unclosed', label: 'ยังไม่ปิด', value: scopedUnclosed.length, tone: 'text-slate-700 dark:text-slate-300', ring: 'border-slate-300 bg-slate-100/80 dark:bg-slate-800 dark:border-slate-600', Icon: Clock },
+                            { key: 'pending_match', label: 'ไม่พบในระบบ', value: pendingMatchJobs.length, tone: 'text-rose-700 dark:text-rose-300', ring: 'border-rose-300 bg-rose-50/70 dark:bg-rose-950/40 dark:border-rose-700', Icon: Link2 },
+                          ].map(({ key, label, value, tone, ring, Icon }) => {
+                            const active = status === key;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => { setStatus((curr) => (curr === key ? 'all' : key)); setPage(1); }}
+                                className={`flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors min-h-[68px] ${
+                                  active ? ring : 'border-border bg-background hover:bg-muted/60'
+                                }`}
+                              >
+                                <span className={`inline-flex items-center gap-1 text-xs font-medium ${tone}`}>
+                                  <Icon size={13} aria-hidden="true" />
+                                  {label}
+                                </span>
+                                <strong className="text-xl font-bold leading-none text-foreground kpi-number tabular-nums">
+                                  {loaded ? value.toLocaleString('th-TH') : '—'}
+                                </strong>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                      {unifiedRows.length ? (
-                        <div className="table-scroll">
-                          <table className="jobs-table" role="table">
-                            <thead role="rowgroup">
-                              <tr role="row">
-                                {['เลข NON', 'Order.No', 'ลูกค้า', 'ทีมช่าง', 'ผู้ปิดงาน', 'สถานะ', 'เวลานัด', 'หมายเหตุ', 'อุปกรณ์ส่งคืน', 'รูป'].map((label) => (
-                                  <th key={label} scope="col" role="columnheader">{label}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody role="rowgroup">
-                              {unifiedRows.map((item) => (
-                                <tr
-                                  key={item.key}
-                                  role="row"
-                                  className={(item.jobId && detail?.job?.id === item.jobId) || (item.rowId && rowDetail?.row?.id === item.rowId) ? 'selected' : ''}
+                    </Card>
+
+                    {/* Tier 2: Single Unified Filter Toolbar + Status Tabs + 7-Column Sticky Table */}
+                    <section className="panel queue-panel">
+                      <div className="flex flex-col gap-3 mb-4">
+                        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+                          <label className="search flex-1 min-w-[220px]">
+                            <Search size={18} aria-hidden="true" />
+                            <input
+                              type="search"
+                              name="q"
+                              autoComplete="off"
+                              spellCheck={false}
+                              aria-label="ค้นหาเลข NON เลขงาน ชื่อลูกค้า หรือชื่อช่าง"
+                              placeholder="ค้นหาเลข NON (880/888), Order No., TT No., ชื่อลูกค้า หรือชื่อช่าง…"
+                              value={search}
+                              onChange={(event) => handleSearchChange(event.target.value)}
+                            />
+                          </label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {allTechTeams.length > 0 && (
+                              <label className="select-icon">
+                                <ListFilter size={15} aria-hidden="true" />
+                                <select
+                                  aria-label="ทีมช่าง"
+                                  value={selectedTechTeam}
+                                  onChange={(event) => { setSelectedTechTeam(event.target.value); setPage(1); }}
                                 >
-                                  <td role="cell" data-label="เลข NON" className="non-code-cell">
-                                    <button
-                                      type="button"
-                                      className="identifier"
-                                      aria-label={`เปิดงาน ${item.nonCodes[0] || item.nonLabel || item.orderNo}`}
-                                      onClick={() => void (item.jobId ? openDetail(item.jobId) : item.rowId ? openRowDetail(item.rowId) : undefined)}
-                                    >
-                                      {item.nonLabel}
-                                      <ChevronRight size={15} aria-hidden="true" />
-                                    </button>
-                                  </td>
-                                  <td role="cell" data-label="Order.No">{item.orderNo || '—'}</td>
-                                  <td role="cell" data-label="ลูกค้า">{item.customer || '—'}</td>
-                                  <td role="cell" data-label="ทีมช่าง">{item.techTeam || '—'}</td>
-                                  <td role="cell" data-label="ผู้ปิดงาน">{item.ownerName || '—'}</td>
-                                  <td role="cell" data-label="สถานะ"><span className={`status ${item.statusClass}`}>{item.statusLabel}</span></td>
-                                  <td role="cell" data-label="เวลานัด">{formatAppointment(item.appointment)}</td>
-                                  <td role="cell" data-label="หมายเหตุ">{item.remark || '—'}</td>
-                                  <td role="cell" data-label="อุปกรณ์ส่งคืน" className="multiline-cell">{item.returnedEquipment || '—'}</td>
-                                  <td role="cell" data-label="รูป">{item.evidenceCount ?? '—'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                  <option value="">ทุกทีมช่าง</option>
+                                  {allTechTeams.map((team) => <option key={team} value={team}>{team}</option>)}
+                                </select>
+                              </label>
+                            )}
+                            <label className="select-icon">
+                              <ListFilter size={15} aria-hidden="true" />
+                              <select
+                                aria-label="เรียงลำดับ"
+                                value={sortBy}
+                                onChange={(event) => { setSortBy(event.target.value); setPage(1); }}
+                              >
+                                <option value="priority">เรียงตามความสำคัญ</option>
+                                <option value="appointment_desc">เวลานัดล่าสุด</option>
+                                <option value="appointment_asc">เวลานัดเก่าสุด</option>
+                                <option value="submitted_desc">ส่งงานล่าสุด</option>
+                              </select>
+                            </label>
+                            {loaded && unclosedByTech.length > 0 && (
+                              <Popover open={unclosedPopoverOpen} onOpenChange={setUnclosedPopoverOpen}>
+                                <PopoverTrigger asChild>
+                                  <button type="button" className="tech-unclosed-chip" aria-haspopup="dialog">
+                                    <span>ช่างที่ยังไม่ปิดงาน</span>
+                                    <b>{preTeamUnclosed.length}</b>
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverContent align="end" className="w-80 p-3">
+                                  <div className="flex items-center justify-between mb-2">
+                                    <strong className="text-sm font-semibold text-foreground">ค้างปิดตามทีม ({preTeamUnclosed.length} งาน)</strong>
+                                    <span className="text-xs text-muted-foreground">กดเพื่อกรอง</span>
+                                  </div>
+                                  <div className="max-h-64 overflow-y-auto flex flex-col gap-1">
+                                    {unclosedByTech.map(([team, count]) => {
+                                      const active = status === 'unclosed' && selectedTechTeam === team;
+                                      return (
+                                        <button
+                                          key={team}
+                                          type="button"
+                                          onClick={() => {
+                                            if (active) {
+                                              setSelectedTechTeam('');
+                                            } else {
+                                              setStatus('unclosed');
+                                              setSelectedTechTeam(team);
+                                            }
+                                            setPage(1);
+                                            setUnclosedPopoverOpen(false);
+                                          }}
+                                          className={`flex items-center justify-between rounded-md px-2.5 py-2 text-left text-sm transition-colors ${
+                                            active
+                                              ? 'bg-amber-100 text-amber-950 font-semibold dark:bg-amber-950/70 dark:text-amber-100'
+                                              : 'hover:bg-muted text-foreground'
+                                          }`}
+                                        >
+                                          <span className="truncate pr-2">{team}</span>
+                                          <Badge variant="warning" className="tabular-nums shrink-0">{count}</Badge>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </PopoverContent>
+                              </Popover>
+                            )}
+                            {hasActiveFilters && (
+                              <Button type="button" variant="outline" size="sm" className="min-h-[38px]" onClick={clearAllFilters}>
+                                ล้างตัวกรอง
+                              </Button>
+                            )}
+                          </div>
                         </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="admin-date-filters" role="group" aria-label="กรองตามวันที่">
+                            {[['', 'ทุกวัน'], [bangkokToday(0), 'วันนี้'], [bangkokToday(-1), 'เมื่อวาน']].map(([value, label]) => (
+                              <button
+                                key={label}
+                                type="button"
+                                className={`date-pill${dateFilter === value ? ' active' : ''}`}
+                                aria-pressed={dateFilter === value}
+                                onClick={() => handleDateFilterChange(value)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                            <input
+                              type="date"
+                              aria-label="เลือกวันที่"
+                              title="เลือกวันที่"
+                              className="date-pill"
+                              value={dateFilter}
+                              onChange={(event) => handleDateFilterChange(event.target.value)}
+                            />
+                            <select
+                              aria-label="ประเภทวันที่ที่กรอง"
+                              value={dateField}
+                              onChange={(event) => { setDateField(event.target.value); setPage(1); }}
+                              className="date-pill"
+                            >
+                              <option value="appointment">กรองจาก: เวลานัด</option>
+                              <option value="submitted">กรองจาก: วันที่ปิดงาน</option>
+                              <option value="both">กรองจาก: ทั้งสองอย่าง</option>
+                            </select>
+                          </div>
+
+                          {hasScopeOverride && (
+                            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                              {effectiveAllMonths ? (
+                                <span className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
+                                  กำลังค้นหาทุกเดือน
+                                  <button
+                                    type="button"
+                                    className="underline font-semibold hover:opacity-80"
+                                    onClick={() => { setSearchAllMonths(false); setPage(1); }}
+                                  >
+                                    จำกัดเฉพาะเดือนนี้
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="date-pill"
+                                  onClick={() => { setSearchAllMonths(true); setPage(1); }}
+                                >
+                                  ค้นหาทุกเดือน
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {monthPicker && !effectiveAllMonths && (
+                          <div className="period-bar">{monthPicker}</div>
+                        )}
+                      </div>
+
+                      {/* Status Tabs above table */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/70 mb-2">
+                        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="แท็บสถานะงาน">
+                          {STATUS_TABS.map(([key, label]) => {
+                            const active = status === key;
+                            const count = statusCounts[key] ?? 0;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => { setStatus(key); setPage(1); }}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors min-h-[36px] ${
+                                  active
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'bg-muted/70 text-foreground hover:bg-muted'
+                                }`}
+                              >
+                                <span>{label}</span>
+                                <span className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] leading-none ${
+                                  active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-background text-muted-foreground'
+                                }`}>
+                                  {loaded ? count.toLocaleString('th-TH') : '—'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
+                          {loaded
+                            ? `${unifiedRows.length.toLocaleString('th-TH')} รายการ${selectedTechTeam ? ` · ${selectedTechTeam}` : ''}`
+                            : 'กำลังโหลด…'}
+                        </span>
+                      </div>
+
+                      {!loaded && !message.error ? (
+                        <div className="space-y-2 py-2" aria-label="กำลังโหลดรายการงาน">
+                          {Array.from({ length: 6 }).map((_, idx) => (
+                            <Skeleton key={idx} className="h-12 w-full rounded-lg" />
+                          ))}
+                        </div>
+                      ) : pagedRows.length ? (
+                        <>
+                          <Table wrapperClassName="table-scroll" className="jobs-table">
+                            <TableHeader>
+                                <TableRow>
+                                  <TableHead scope="col" className="col-non">เลข NON / Order.No</TableHead>
+                                  <TableHead scope="col" className="col-customer">ลูกค้า</TableHead>
+                                  <TableHead scope="col" className="col-team">ทีม / ผู้ปิดงาน</TableHead>
+                                  <TableHead scope="col" className="col-status">สถานะ</TableHead>
+                                  <TableHead scope="col" className="col-appointment">เวลานัด</TableHead>
+                                  <TableHead scope="col" className="col-photos text-right">รูป</TableHead>
+                                  <TableHead scope="col" className="col-action text-right">ดูข้อมูล</TableHead>
+                                </TableRow>
+                              </TableHeader>
+                              <TableBody>
+                                {pagedRows.map((item) => {
+                                  const isSelected = (item.jobId && detail?.job?.id === item.jobId) || (item.rowId && rowDetail?.row?.id === item.rowId);
+                                  return (
+                                    <TableRow
+                                      key={item.key}
+                                      data-state={isSelected ? 'selected' : undefined}
+                                      className={isSelected ? 'selected' : undefined}
+                                    >
+                                      <TableCell data-label="เลข NON / Order.No" className="col-non non-code-cell">
+                                        <button
+                                          type="button"
+                                          className="identifier"
+                                          aria-label={`เปิดงาน ${item.nonCodes[0] || item.nonLabel || item.orderNo}`}
+                                          onClick={() => openUnifiedItem(item)}
+                                        >
+                                          {item.nonLabel}
+                                          <ChevronRight size={14} aria-hidden="true" />
+                                        </button>
+                                        {item.orderNo && (
+                                          <div className="text-xs text-muted-foreground tabular-nums mt-0.5">{item.orderNo}</div>
+                                        )}
+                                      </TableCell>
+                                      <TableCell data-label="ลูกค้า" className="col-customer">
+                                        <div className="font-medium text-foreground">{item.customer || '—'}</div>
+                                        {item.remark && (
+                                          <div className="text-xs text-muted-foreground truncate max-w-[260px]" title={item.remark}>
+                                            {item.remark}
+                                          </div>
+                                        )}
+                                      </TableCell>
+                                      <TableCell data-label="ทีม / ผู้ปิดงาน" className={`col-team${!item.techTeam && !item.ownerName ? ' mobile-hide-empty' : ''}`}>
+                                        <div className="text-foreground">{item.techTeam || '—'}</div>
+                                        {item.ownerName && (
+                                          <div className="text-xs text-muted-foreground">{item.ownerName}</div>
+                                        )}
+                                      </TableCell>
+                                      <TableCell data-label="สถานะ" className="col-status">
+                                        {renderStatusBadges(item)}
+                                      </TableCell>
+                                      <TableCell data-label="เวลานัด" className="col-appointment tabular-nums">
+                                        <div>{formatAppointment(item.appointment)}</div>
+                                        {item.submittedAt && (
+                                          <div className="text-xs text-muted-foreground">ส่ง: {formatDate(item.submittedAt)}</div>
+                                        )}
+                                      </TableCell>
+                                      <TableCell
+                                        data-label="รูป"
+                                        className={`col-photos text-right tabular-nums${item.evidenceCount === null ? ' mobile-hide-empty' : ''}`}
+                                      >
+                                        {item.evidenceCount ?? '—'}
+                                      </TableCell>
+                                      <TableCell data-label="ดูข้อมูล" className="col-action text-right">
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          className="min-h-[36px]"
+                                          onClick={() => openUnifiedItem(item)}
+                                        >
+                                          เปิดดู
+                                        </Button>
+                                      </TableCell>
+                                    </TableRow>
+                                  );
+                                })}
+                              </TableBody>
+                            </Table>
+
+                          {/* Pagination Footer */}
+                          <div className="admin-pagination">
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              แสดง {(pageStart + 1).toLocaleString('th-TH')}–{Math.min(pageStart + pageSize, unifiedRows.length).toLocaleString('th-TH')} จาก {unifiedRows.length.toLocaleString('th-TH')} งาน
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <select
+                                aria-label="จำนวนรายการต่อหน้า"
+                                value={pageSize}
+                                onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}
+                                className="date-pill"
+                              >
+                                {PAGE_SIZE_OPTIONS.map((size) => (
+                                  <option key={size} value={size}>{size} / หน้า</option>
+                                ))}
+                              </select>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={safePage <= 1}
+                                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                              >
+                                <ChevronLeft size={15} aria-hidden="true" />ก่อนหน้า
+                              </Button>
+                              <span className="text-xs font-medium text-foreground tabular-nums px-1">
+                                {safePage} / {totalPages}
+                              </span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={safePage >= totalPages}
+                                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                              >
+                                ถัดไป<ChevronRight size={15} aria-hidden="true" />
+                              </Button>
+                            </div>
+                          </div>
+                        </>
                       ) : (
                         <div className="empty">
                           {status === 'unclosed' ? (
@@ -1674,7 +2045,7 @@ export default function FibreAdminPage() {
                               <strong>
                                 {!loaded
                                   ? message.error ? 'โหลดรายการงานไม่สำเร็จ' : 'กำลังโหลดรายการงาน…'
-                                  : query || status !== 'all' || dateFilter || selectedTechTeam
+                                  : hasActiveFilters
                                     ? 'ไม่เจองานที่ค้นหา'
                                     : 'ยังไม่มีงานในรายการนี้'}
                               </strong>
@@ -1687,7 +2058,12 @@ export default function FibreAdminPage() {
                                   ลองโหลดใหม่
                                 </button>
                               )}
-                              {loaded && !query && status === 'all' && !dateFilter && !selectedTechTeam && (
+                              {loaded && hasActiveFilters && (
+                                <Button type="button" variant="outline" size="sm" onClick={clearAllFilters}>
+                                  ล้างตัวกรอง
+                                </Button>
+                              )}
+                              {loaded && !hasActiveFilters && (
                                 <p>นำเข้าไฟล์ Excel หรือเมื่อช่างส่งงาน รายการจะขึ้นที่นี่</p>
                               )}
                             </>
@@ -1698,361 +2074,436 @@ export default function FibreAdminPage() {
                   </>
                 )}
 
-                {rowOpen && rowDetail && (
-                  <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
-                    <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-                      <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
-                        <ArrowLeft size={16} aria-hidden="true" />กลับไปรายการงาน
-                      </button>
-                      <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={() => void removeCurrentRow()}>
-                        <Trash2 size={15} aria-hidden="true" />{busy === 'delete-row' ? 'กำลังลบ…' : 'ลบงานนี้'}
-                      </button>
-                    </div>
-                    <div className="page-heading compact">
-                      <div>
-                        <h1>{rowDetail.row.accessNumber || rowDetail.row.orderNo || 'รายละเอียดงาน'}</h1>
-                        <p>
-                          {rowDetail.row.orderNo ? `Order.No ${rowDetail.row.orderNo}` : ''}
-                          {rowDetail.row.cells[4] ? ` · ${String(rowDetail.row.cells[4]).trim()}` : ''}
-                        </p>
-                        {rowDetail.row.cells[1] !== null && rowDetail.row.cells[1] !== '' && (
-                          <p>เวลานัด <b>{formatAppointment(rowDetail.row.cells[1])}</b></p>
-                        )}
-                        {rowDetail.row.cells[23] && <p>ทีมช่าง <b>{String(rowDetail.row.cells[23]).trim()}</b></p>}
-                        {rowDetail.row.cells[43] && <p>หมายเหตุ <b>{String(rowDetail.row.cells[43]).trim()}</b></p>}
-                        {rowDetail.row.cells[44] && <p>อุปกรณ์ส่งคืน <b>{String(rowDetail.row.cells[44]).trim()}</b></p>}
-                      </div>
-                      <span className={`status ${rowDetail.closedInExcel ? (rowDetail.late ? 'late' : 'closed') : 'unclosed'}`}>
-                        {rowDetail.closedInExcel ? (rowDetail.late ? 'ปิดงาน(ล่าช้า)' : 'ปิดงานแล้ว') : 'ยังไม่ปิดงาน'}
-                      </span>
-                    </div>
-                    <div className="detail-grid">
-                      <section className="panel detail-panel">
-                        <div className="section-heading">
-                          <span className="section-icon"><ClipboardCheck size={19} aria-hidden="true" /></span>
-                          <h2>เลข S/N อุปกรณ์</h2>
-                        </div>
-                        <dl className="source-values">
-                          {EQUIPMENT_FIELDS.map((field) => {
-                            const raw = rowDetail.row.cells[field.index];
-                            const text = raw === null || raw === undefined || String(raw).trim() === '' ? '—' : String(raw).trim();
-                            return <div key={field.col}><dt>{field.label}</dt><dd className="multiline-cell">{text}</dd></div>;
-                          })}
-                        </dl>
-                      </section>
-                      <section className="panel detail-panel">
-                        <div className="section-heading">
-                          <span className="section-icon"><FileSpreadsheet size={19} aria-hidden="true" /></span>
-                          <h2>รายละเอียดงาน</h2>
-                        </div>
-                        <dl className="source-values">
-                          {resolveDisplayEntries(rowDetail.row.cells, rowDetail.headers).map(({ index, label, value }) => (
-                            <div key={index}>
-                              <dt>{label}</dt>
-                              <dd className={index === 44 ? 'multiline-cell' : undefined}>
-                                {index === 1 ? formatAppointment(value) : formatDate(value)}
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </section>
-                    </div>
-                  </section>
-                )}
-
-                {jobOpen && detail && (
-                  <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
-                    <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-                      <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
-                        <ArrowLeft size={16} aria-hidden="true" />กลับไปรายการงาน
-                      </button>
-                      <div className="admin-queue-nav">
-                        {currentQueueIndex >= 0 && (
-                          <>
-                            <button
-                              type="button"
-                              className="button secondary small"
-                              disabled={Boolean(busy) || currentQueueIndex <= 0}
-                              onClick={() => void openDetail(jobIdsInQueue[currentQueueIndex - 1], true, true)}
-                            >
-                              <ChevronLeft size={15} aria-hidden="true" />งานก่อนหน้า
-                            </button>
-                            <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                              {currentQueueIndex + 1} / {jobIdsInQueue.length}
-                            </span>
-                            <button
-                              type="button"
-                              className="button secondary small"
-                              disabled={Boolean(busy) || currentQueueIndex >= jobIdsInQueue.length - 1}
-                              onClick={() => void openDetail(jobIdsInQueue[currentQueueIndex + 1], true, true)}
-                            >
-                              งานถัดไป<ChevronRight size={15} aria-hidden="true" />
-                            </button>
-                          </>
-                        )}
-                        <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={() => void removeCurrentJob()}>
-                          <Trash2 size={15} aria-hidden="true" />{busy === 'delete-job' ? 'กำลังลบ…' : 'ลบงานนี้'}
-                        </button>
-                      </div>
-                    </div>
-                    <div className="page-heading compact">
-                      <div>
-                        <h1>{detail.job.fields?.orderNo || detail.row?.orderNo || detail.job.fields?.accessNumber || 'ข้อมูลปิดงาน'}</h1>
-                        {(detail.job.fields?.accessNumber || detail.nonCodes?.length > 0 || detail.job.fields?.ttNo) && (
-                          <p className="job-non-codes">
-                            {(detail.job.fields?.accessNumber || detail.nonCodes?.length > 0)
-                              ? `เลข NON ${detail.job.fields?.accessNumber || detail.nonCodes[0]}`
-                              : ''}
-                            {detail.job.fields?.ttNo
-                              ? `${(detail.job.fields?.accessNumber || detail.nonCodes?.length > 0) ? ' · ' : ''}TT No. ${detail.job.fields.ttNo}`
-                              : ''}
-                          </p>
-                        )}
-                        {detail.row?.cells[23] && <p>ทีมช่าง <b>{String(detail.row.cells[23]).trim()}</b></p>}
-                        {detail.row?.cells[43] && <p>หมายเหตุ <b>{String(detail.row.cells[43]).trim()}</b></p>}
-                        {detail.row?.cells[44] && <p>อุปกรณ์ส่งคืน <b>{String(detail.row.cells[44]).trim()}</b></p>}
-                        {detail.job.ownerName && <p>ผู้ปิดงาน <b>{detail.job.ownerName}</b></p>}
-                      </div>
-                      <div className="admin-detail-head-actions">
-                        {(() => {
-                          const unified = deriveJobStatus(detail.job, detail.gemini);
-                          return (
-                            <span className={`status ${detail.job.state === 'pending_match' ? 'pending_match' : detail.late ? 'late' : 'closed'} status-${unified.toLowerCase()}`}>
-                              {JOB_STATUS_LABELS[unified]}{detail.late ? ' · ล่าช้า' : ''}
-                            </span>
-                          );
-                        })()}
-                        {detail.job.state !== 'draft' && (
-                          <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={openRejectModal}>
-                            ตีกลับให้ช่างแก้ไข
+                {/* Slide-over Sheet for Read-Only Row Detail & Job Review (keeps table mounted behind) */}
+                <Sheet open={anyDetailOpen} onOpenChange={(open) => { if (!open) closeDetail(); }}>
+                  <SheetContent
+                    className="fibre-scope fibre-admin-theme fibre-sheet w-full sm:max-w-3xl overflow-y-auto p-4 sm:p-6"
+                    onEscapeKeyDown={(event) => {
+                      if (lightboxOpen || rejectOpen) event.preventDefault();
+                    }}
+                    onPointerDownOutside={(event) => {
+                      if (lightboxOpen || rejectOpen) event.preventDefault();
+                    }}
+                  >
+                    {rowOpen && rowDetail && (
+                      <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
+                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12, paddingRight: 36 }}>
+                          <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
+                            <ArrowLeft size={16} aria-hidden="true" />ปิดหน้าต่าง
                           </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {detail.duplicateOrderJobs?.length > 0 && (
-                      <div className="banner error" role="alert">
-                        <strong>พบงานซ้ำ! เลข Order No. {detail.job.fields?.orderNo} มีซ้ำในระบบ {detail.duplicateOrderJobs.length} รายการอื่น</strong>
-                        {' '}— เลข NON ซ้ำได้ แต่เลข Order No. ห้ามซ้ำ กรุณาตรวจสอบและลบรายการที่ซ้ำ (
-                        {detail.duplicateOrderJobs.map((dup) => `${dup.ownerName || 'ไม่ระบุชื่อ'}${dup.submittedAt ? ` ${formatDate(dup.submittedAt)}` : ''}`).join(', ')}
-                        )
-                      </div>
-                    )}
-                    {!detail.duplicateOrderJobs?.length && detail.sameNonCount > 0 && (
-                      <div className="banner notice" role="status">
-                        เลข NON {detail.job.fields?.accessNumber} มีประวัติปิดงานอื่นอีก {detail.sameNonCount} รายการ (Order No. คนละเลข)
-                      </div>
-                    )}
-                    {detail.job.state === 'pending_match' && (
-                      <section className="panel match-panel" aria-label="จับคู่แถว Excel">
-                        <div className="section-heading">
-                          <span className="section-icon orange"><Link2 size={19} aria-hidden="true" /></span>
-                          <div>
-                            <h2>จับคู่งานเข้าแถว Excel</h2>
-                            <p>
-                              {detail.candidates?.length
-                                ? `พบแถวที่เลขงานตรงกัน ${detail.candidates.length} รายการ`
-                                : 'ยังไม่พบแถวที่เลขงานตรงกันในไฟล์ Excel (ระบบจะจับคู่ให้อัตโนมัติทันทีเมื่อนำเข้าไฟล์ใหม่)'}
-                            </p>
-                          </div>
-                        </div>
-                        {detail.candidates?.length > 0 && (
-                          <div className="batch-controls">
-                            <label className="field" style={{ flex: '1 1 240px' }}>
-                              <span>เลือกแถว Excel ที่ต้องการจับคู่</span>
-                              <select value={candidateId} disabled={Boolean(busy)} onChange={(event) => setCandidateId(event.target.value)}>
-                                <option value="">-- เลือกแถว --</option>
-                                {detail.candidates.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.batch} · แถว {c.row}{c.appointment ? ` · นัด ${formatAppointment(c.appointment)}` : ''}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <button type="button" className="button primary" disabled={Boolean(busy) || !candidateId} onClick={() => void match()}>
-                              <Link2 size={16} aria-hidden="true" />ยืนยันจับคู่แถวนี้
-                            </button>
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    <nav className="section-tabs" aria-label="เมนูของงาน">
-                      {jobTabs
-                        .filter((tab) => tab.id !== 'review' || Boolean(detail.row))
-                        .map(({ id, label, Icon }) => (
-                          <button
-                            key={id}
-                            type="button"
-                            aria-pressed={jobTab === id}
-                            disabled={Boolean(busy)}
-                            onClick={() => { setJobTab(id); detailMessage.clear(); }}
-                          >
-                            <Icon size={17} aria-hidden="true" />{label}
-                          </button>
-                        ))}
-                    </nav>
-                    <Messages {...detailMessage} />
-
-                    {jobTab === 'ai' && (
-                      <EvidenceReport
-                        review={detail.gemini}
-                        logs={detail.job.logs}
-                        enabled={detail.geminiEnabled}
-                        pending={detail.geminiPending}
-                        retry={(mode) => void retryGemini(mode)}
-                        matched={Boolean(detail.row)}
-                        openReview={() => {
-                          setJobTab('review');
-                          requestAnimationFrame(() => reviewAnchor.current?.scrollIntoView({ block: 'start' }));
-                        }}
-                        openPicture={(id) => {
-                          setImageFailed(false);
-                          setImageRetry(0);
-                          setImage(id);
-                          setJobTab('evidence');
-                          requestAnimationFrame(() => pictureAnchor.current?.scrollIntoView({ block: 'nearest' }));
-                        }}
-                      />
-                    )}
-
-                    {jobTab === 'evidence' && (
-                      <div className="detail-grid">
-                        <section className="panel detail-panel">
-                          <div className="section-heading">
-                            <span className="section-icon"><FileSpreadsheet size={19} aria-hidden="true" /></span>
-                            <h2>ข้อมูลปิดงาน</h2>
-                          </div>
-                          <details open>
-                            <summary>เลข S/N อุปกรณ์</summary>
-                            <dl className="source-values">
-                              {EQUIPMENT_FIELDS.map((field) => {
-                                const raw = detail.review?.values?.[field.col]
-                                  ?? detail.automaticReview?.[field.col]
-                                  ?? detail.row?.cells[field.index]
-                                  ?? detail.gemini?.suggestions?.[field.col];
-                                const text = raw === null || raw === undefined || String(raw).trim() === '' ? '—' : String(raw).trim();
-                                return <div key={field.col}><dt>{field.label}</dt><dd className="multiline-cell">{text}</dd></div>;
-                              })}
-                            </dl>
-                          </details>
-                          {!detail.job.photoOnly && <pre className="note-view">{detail.job.rawNote}</pre>}
-                          <details open={detail.job.photoOnly || undefined}>
-                            <summary>ข้อมูลการปิดงาน</summary>
-                            <dl className="source-values">
-                              {Object.entries(detail.job.fields || {})
-                                .filter(([key, value]) => value && !(key === 'non' && detail.job.fields?.accessNumber))
-                                .map(([key, value]) => (
-                                  <div key={key}><dt>{noteLabel[key] ?? key}</dt><dd>{value}</dd></div>
-                                ))}
-                            </dl>
-                          </details>
-                          {detail.row && (
-                            <details>
-                              <summary>รายละเอียดงานทั้งหมด</summary>
-                              <dl className="source-values">
-                                {resolveDisplayEntries(detail.row.cells, detail.headers).map(({ index, label, value }) => (
-                                  <div key={index}>
-                                    <dt>{label}</dt>
-                                    <dd className={index === 44 ? 'multiline-cell' : undefined}>
-                                      {index === 1 ? formatAppointment(value) : formatDate(value)}
-                                    </dd>
-                                  </div>
-                                ))}
-                              </dl>
-                            </details>
-                          )}
-                        </section>
-                        {picturePanel}
-                      </div>
-                    )}
-
-                    {jobTab === 'review' && detail.row && (
-                      <div className="review-split">
-                        <form className="panel review-panel" ref={reviewAnchor} onSubmit={saveReview}>
-                          <div className="section-heading">
-                            <span className="section-icon orange"><ClipboardCheck size={20} aria-hidden="true" /></span>
-                            <div><h2>ลงผลตรวจ</h2><p>ช่องที่ยังไม่ได้ตรวจปล่อยว่างไว้ได้</p></div>
-                          </div>
-                          <div className="review-grid">
-                            {REVIEW_FIELDS.map((field) => {
-                              const sourceValue = detail.row?.cells[HEADERS.findIndex((_, index) => columnName(index + 1) === field.column)];
-                              const labelId = `review-label-${field.column}`;
-                              const fromAi = !Object.hasOwn(review, field.column) && Object.hasOwn(detail.automaticReview ?? {}, field.column);
-                              const value = (fromAi ? detail.automaticReview[field.column] : review[field.column]) ?? '';
-                              return (
-                                <label className="field" key={field.column}>
-                                  <span id={labelId}>{columnLabel(field.column, field.label)}</span>
-                                  {field.type === 'binary' ? (
-                                    <select
-                                      aria-labelledby={labelId}
-                                      value={value}
-                                      onChange={(event) => setReview((current) => ({ ...current, [field.column]: event.target.value }))}
-                                    >
-                                      <option value="">ยังไม่ได้ตรวจ</option>
-                                      <option value="1">{field.column === 'W' ? '1 · ส่งช้า' : '1 · มี / ตรง'}</option>
-                                      <option value="0">{field.column === 'W' ? '0 · ส่งทัน' : '0 · ไม่มี / ไม่ตรง'}</option>
-                                    </select>
-                                  ) : (
-                                    <input
-                                      name={field.column}
-                                      autoComplete="off"
-                                      spellCheck={false}
-                                      aria-labelledby={labelId}
-                                      inputMode={field.type === 'number' ? 'decimal' : 'text'}
-                                      maxLength={500}
-                                      value={value}
-                                      onChange={(event) => setReview((current) => ({ ...current, [field.column]: event.target.value }))}
-                                    />
-                                  )}
-                                  {fromAi && <small>จาก AI · ลง Excel อัตโนมัติ</small>}
-                                  {sourceValue !== null && sourceValue !== undefined && sourceValue !== '' && (
-                                    <small>ค่าเดิมใน Excel {formatDate(sourceValue)}</small>
-                                  )}
-                                </label>
-                              );
-                            })}
-                          </div>
-                          <div className="batch-controls">
-                            {currentQueueIndex >= 0 && currentQueueIndex < jobIdsInQueue.length - 1 ? (
+                          <div className="admin-queue-nav">
+                            {currentUnifiedIndex >= 0 && (
                               <>
                                 <button
-                                  type="submit"
-                                  className="button secondary"
-                                  disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
+                                  type="button"
+                                  className="button secondary small"
+                                  disabled={Boolean(busy) || currentUnifiedIndex <= 0}
+                                  onClick={() => openUnifiedItem(unifiedRows[currentUnifiedIndex - 1])}
                                 >
-                                  <ClipboardCheck size={18} aria-hidden="true" />บันทึกผลตรวจ
+                                  <ChevronLeft size={15} aria-hidden="true" />ก่อนหน้า
                                 </button>
+                                <span className="muted tabular-nums">
+                                  {currentUnifiedIndex + 1} / {unifiedRows.length}
+                                </span>
                                 <button
                                   type="button"
-                                  className="button primary"
-                                  disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
-                                  onClick={() => void saveReview(undefined, true)}
+                                  className="button secondary small"
+                                  disabled={Boolean(busy) || currentUnifiedIndex >= unifiedRows.length - 1}
+                                  onClick={() => openUnifiedItem(unifiedRows[currentUnifiedIndex + 1])}
                                 >
-                                  บันทึกและไปงานถัดไป<ChevronRight size={18} aria-hidden="true" />
+                                  ถัดไป<ChevronRight size={15} aria-hidden="true" />
                                 </button>
                               </>
-                            ) : (
-                              <button
-                                type="submit"
-                                className="button primary"
-                                disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
-                              >
-                                <ClipboardCheck size={18} aria-hidden="true" />บันทึกผลตรวจ
-                              </button>
+                            )}
+                            <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={() => void removeCurrentRow()}>
+                              <Trash2 size={15} aria-hidden="true" />{busy === 'delete-row' ? 'กำลังลบ…' : 'ลบงานนี้'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <SheetHeader className="mb-4">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <SheetTitle className="text-xl tabular-nums">
+                                {rowDetail.row.accessNumber || rowDetail.row.orderNo || 'รายละเอียดงาน'}
+                              </SheetTitle>
+                              <SheetDescription>
+                                {rowDetail.row.orderNo ? `Order.No ${rowDetail.row.orderNo}` : 'ข้อมูลจากไฟล์ Excel'}
+                                {rowDetail.row.cells[4] ? ` · ${String(rowDetail.row.cells[4]).trim()}` : ''}
+                              </SheetDescription>
+                            </div>
+                            <div className="inline-flex flex-wrap items-center gap-1.5">
+                              <Badge variant={rowDetail.closedInExcel ? 'excel' : 'neutral'}>
+                                {rowDetail.closedInExcel ? 'ปิดแล้ว (Excel)' : 'ยังไม่ปิดงาน'}
+                              </Badge>
+                              {rowDetail.closedInExcel && rowDetail.late && <Badge variant="late">ล่าช้า</Badge>}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground pt-1 tabular-nums">
+                            {rowDetail.row.cells[1] !== null && rowDetail.row.cells[1] !== '' && (
+                              <span>เวลานัด <strong className="text-foreground">{formatAppointment(rowDetail.row.cells[1])}</strong></span>
+                            )}
+                            {rowDetail.row.cells[23] && (
+                              <span>ทีมช่าง <strong className="text-foreground">{String(rowDetail.row.cells[23]).trim()}</strong></span>
                             )}
                           </div>
-                        </form>
-                        {picturePanel}
-                      </div>
+                        </SheetHeader>
+
+                        {(() => {
+                          const allEntries = resolveDisplayEntries(rowDetail.row.cells, rowDetail.headers);
+                          const equipmentSummary = EQUIPMENT_FIELDS.map((field) => {
+                            const raw = rowDetail.row.cells[field.index];
+                            const empty = raw === null || raw === undefined || String(raw).trim() === '';
+                            return { ...field, empty, text: empty ? '—' : String(raw).trim() };
+                          });
+                          const visibleEquipment = showEmptyRowFields ? equipmentSummary : equipmentSummary.filter((item) => !item.empty);
+                          const emptyEquipmentCount = equipmentSummary.filter((item) => item.empty).length;
+                          const grouped = groupExcelEntries(allEntries);
+                          return (
+                            <div className="space-y-4">
+                              <div className="flex items-center justify-end">
+                                {emptyEquipmentCount > 0 && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setShowEmptyRowFields((v) => !v)}
+                                  >
+                                    {showEmptyRowFields ? 'ซ่อนช่องว่าง' : `แสดงช่องว่างทั้งหมด (${emptyEquipmentCount})`}
+                                  </Button>
+                                )}
+                              </div>
+
+                              {visibleEquipment.length > 0 && (
+                                <section className="panel detail-panel">
+                                  <div className="section-heading">
+                                    <span className="section-icon"><ClipboardCheck size={19} aria-hidden="true" /></span>
+                                    <h2>เลข S/N อุปกรณ์และส่งคืน</h2>
+                                  </div>
+                                  <dl className="source-values">
+                                    {visibleEquipment.map((field) => (
+                                      <div key={field.col}><dt>{field.label}</dt><dd className="multiline-cell">{field.text}</dd></div>
+                                    ))}
+                                  </dl>
+                                </section>
+                              )}
+
+                              {grouped.map((group) => (
+                                <section key={group.id} className="panel detail-panel">
+                                  <div className="section-heading">
+                                    <span className="section-icon"><FileSpreadsheet size={19} aria-hidden="true" /></span>
+                                    <h2>{group.title}</h2>
+                                  </div>
+                                  <dl className="source-values">
+                                    {group.entries.map(({ index, label, value }) => (
+                                      <div key={index}>
+                                        <dt>{label}</dt>
+                                        <dd className={index === 44 ? 'multiline-cell' : undefined}>
+                                          {index === 1 ? formatAppointment(value) : formatDate(value)}
+                                        </dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                </section>
+                              ))}
+                            </div>
+                          );
+                        })()}
+                      </section>
                     )}
-                  </section>
-                )}
+
+                    {jobOpen && detail && (
+                      <section className="detail-anchor" ref={detailAnchor} tabIndex={-1} aria-label="รายละเอียดงาน">
+                        <div className="batch-controls" style={{ justifyContent: 'space-between', marginBottom: 12, paddingRight: 36 }}>
+                          <button type="button" className="back-link inline-back" style={{ marginBottom: 0 }} onClick={closeDetail} disabled={Boolean(busy)}>
+                            <ArrowLeft size={16} aria-hidden="true" />ปิดหน้าต่าง
+                          </button>
+                          <div className="admin-queue-nav">
+                            {currentUnifiedIndex >= 0 && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="button secondary small"
+                                  disabled={Boolean(busy) || currentUnifiedIndex <= 0}
+                                  onClick={() => openUnifiedItem(unifiedRows[currentUnifiedIndex - 1])}
+                                >
+                                  <ChevronLeft size={15} aria-hidden="true" />ก่อนหน้า
+                                </button>
+                                <span className="muted tabular-nums">
+                                  {currentUnifiedIndex + 1} / {unifiedRows.length}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="button secondary small"
+                                  disabled={Boolean(busy) || currentUnifiedIndex >= unifiedRows.length - 1}
+                                  onClick={() => openUnifiedItem(unifiedRows[currentUnifiedIndex + 1])}
+                                >
+                                  ถัดไป<ChevronRight size={15} aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
+                            <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={() => void removeCurrentJob()}>
+                              <Trash2 size={15} aria-hidden="true" />{busy === 'delete-job' ? 'กำลังลบ…' : 'ลบงานนี้'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <SheetHeader className="mb-3">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <SheetTitle className="text-xl tabular-nums">
+                                {detail.job.fields?.orderNo || detail.row?.orderNo || detail.job.fields?.accessNumber || 'ข้อมูลปิดงาน'}
+                              </SheetTitle>
+                              <SheetDescription className="tabular-nums">
+                                {(detail.job.fields?.accessNumber || detail.nonCodes?.length > 0)
+                                  ? `เลข NON ${detail.job.fields?.accessNumber || detail.nonCodes[0]}`
+                                  : 'ข้อมูลปิดงานจากช่าง'}
+                                {detail.job.fields?.ttNo ? ` · TT No. ${detail.job.fields.ttNo}` : ''}
+                              </SheetDescription>
+                            </div>
+                            <div className="admin-detail-head-actions">
+                              {renderDetailHeaderBadges(detail)}
+                              {detail.job.state !== 'draft' && (
+                                <button type="button" className="button danger-soft small" disabled={Boolean(busy)} onClick={openRejectModal}>
+                                  ตีกลับให้ช่างแก้ไข
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground pt-1">
+                            {detail.row?.cells[23] && <span>ทีมช่าง <strong className="text-foreground">{String(detail.row.cells[23]).trim()}</strong></span>}
+                            {detail.job.ownerName && <span>ผู้ปิดงาน <strong className="text-foreground">{detail.job.ownerName}</strong></span>}
+                            {detail.row?.cells[43] && <span>หมายเหตุ <strong className="text-foreground">{String(detail.row.cells[43]).trim()}</strong></span>}
+                            {detail.row?.cells[44] && <span>อุปกรณ์ส่งคืน <strong className="text-foreground">{String(detail.row.cells[44]).trim()}</strong></span>}
+                          </div>
+                        </SheetHeader>
+
+                        {detail.duplicateOrderJobs?.length > 0 && (
+                          <div className="banner error" role="alert">
+                            <strong>พบงานซ้ำ! เลข Order No. {detail.job.fields?.orderNo} มีซ้ำในระบบ {detail.duplicateOrderJobs.length} รายการอื่น</strong>
+                            {' '}— เลข NON ซ้ำได้ แต่เลข Order No. ห้ามซ้ำ กรุณาตรวจสอบและลบรายการที่ซ้ำ (
+                            {detail.duplicateOrderJobs.map((dup) => `${dup.ownerName || 'ไม่ระบุชื่อ'}${dup.submittedAt ? ` ${formatDate(dup.submittedAt)}` : ''}`).join(', ')}
+                            )
+                          </div>
+                        )}
+                        {!detail.duplicateOrderJobs?.length && detail.sameNonCount > 0 && (
+                          <div className="banner notice" role="status">
+                            เลข NON {detail.job.fields?.accessNumber} มีประวัติปิดงานอื่นอีก {detail.sameNonCount} รายการ (Order No. คนละเลข)
+                          </div>
+                        )}
+                        {detail.job.state === 'pending_match' && (
+                          <section className="panel match-panel" aria-label="จับคู่แถว Excel">
+                            <div className="section-heading">
+                              <span className="section-icon orange"><Link2 size={19} aria-hidden="true" /></span>
+                              <div>
+                                <h2>จับคู่งานเข้าแถว Excel</h2>
+                                <p>
+                                  {detail.candidates?.length
+                                    ? `พบแถวที่เลขงานตรงกัน ${detail.candidates.length} รายการ`
+                                    : 'ยังไม่พบแถวที่เลขงานตรงกันในไฟล์ Excel (ระบบจะจับคู่ให้อัตโนมัติทันทีเมื่อนำเข้าไฟล์ใหม่)'}
+                                </p>
+                              </div>
+                            </div>
+                            {detail.candidates?.length > 0 && (
+                              <div className="batch-controls">
+                                <label className="field" style={{ flex: '1 1 240px' }}>
+                                  <span>เลือกแถว Excel ที่ต้องการจับคู่</span>
+                                  <select value={candidateId} disabled={Boolean(busy)} onChange={(event) => setCandidateId(event.target.value)}>
+                                    <option value="">-- เลือกแถว --</option>
+                                    {detail.candidates.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.batch} · แถว {c.row}{c.appointment ? ` · นัด ${formatAppointment(c.appointment)}` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <button type="button" className="button primary" disabled={Boolean(busy) || !candidateId} onClick={() => void match()}>
+                                  <Link2 size={16} aria-hidden="true" />ยืนยันจับคู่แถวนี้
+                                </button>
+                              </div>
+                            )}
+                          </section>
+                        )}
+
+                        <nav className="section-tabs" aria-label="เมนูของงาน">
+                          {jobTabs
+                            .filter((tab) => tab.id !== 'review' || Boolean(detail.row))
+                            .map(({ id, label, Icon }) => (
+                              <button
+                                key={id}
+                                type="button"
+                                aria-pressed={jobTab === id}
+                                disabled={Boolean(busy)}
+                                onClick={() => { setJobTab(id); detailMessage.clear(); }}
+                              >
+                                <Icon size={17} aria-hidden="true" />{label}
+                              </button>
+                            ))}
+                        </nav>
+                        <Messages {...detailMessage} />
+
+                        {jobTab === 'ai' && (
+                          <EvidenceReport
+                            review={detail.gemini}
+                            logs={detail.job.logs}
+                            enabled={detail.geminiEnabled}
+                            pending={detail.geminiPending}
+                            retry={(mode) => void retryGemini(mode)}
+                            matched={Boolean(detail.row)}
+                            openReview={() => {
+                              setJobTab('review');
+                              requestAnimationFrame(() => reviewAnchor.current?.scrollIntoView({ block: 'start' }));
+                            }}
+                            openPicture={(id) => {
+                              setImageFailed(false);
+                              setImageRetry(0);
+                              setImage(id);
+                              setJobTab('evidence');
+                              requestAnimationFrame(() => pictureAnchor.current?.scrollIntoView({ block: 'nearest' }));
+                            }}
+                          />
+                        )}
+
+                        {jobTab === 'evidence' && (
+                          <div className="detail-grid">
+                            <section className="panel detail-panel">
+                              <div className="section-heading">
+                                <span className="section-icon"><FileSpreadsheet size={19} aria-hidden="true" /></span>
+                                <h2>ข้อมูลปิดงาน</h2>
+                              </div>
+                              <details open>
+                                <summary>เลข S/N อุปกรณ์</summary>
+                                <dl className="source-values">
+                                  {EQUIPMENT_FIELDS.map((field) => {
+                                    const raw = detail.review?.values?.[field.col]
+                                      ?? detail.automaticReview?.[field.col]
+                                      ?? detail.row?.cells[field.index]
+                                      ?? detail.gemini?.suggestions?.[field.col];
+                                    const text = raw === null || raw === undefined || String(raw).trim() === '' ? '—' : String(raw).trim();
+                                    return <div key={field.col}><dt>{field.label}</dt><dd className="multiline-cell">{text}</dd></div>;
+                                  })}
+                                </dl>
+                              </details>
+                              {!detail.job.photoOnly && <pre className="note-view">{detail.job.rawNote}</pre>}
+                              <details open={detail.job.photoOnly || undefined}>
+                                <summary>ข้อมูลการปิดงาน</summary>
+                                <dl className="source-values">
+                                  {Object.entries(detail.job.fields || {})
+                                    .filter(([key, value]) => value && !(key === 'non' && detail.job.fields?.accessNumber))
+                                    .map(([key, value]) => (
+                                      <div key={key}><dt>{noteLabel[key] ?? key}</dt><dd>{value}</dd></div>
+                                    ))}
+                                </dl>
+                              </details>
+                              {detail.row && (
+                                <details>
+                                  <summary>รายละเอียดงานทั้งหมด</summary>
+                                  <dl className="source-values">
+                                    {resolveDisplayEntries(detail.row.cells, detail.headers).map(({ index, label, value }) => (
+                                      <div key={index}>
+                                        <dt>{label}</dt>
+                                        <dd className={index === 44 ? 'multiline-cell' : undefined}>
+                                          {index === 1 ? formatAppointment(value) : formatDate(value)}
+                                        </dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                </details>
+                              )}
+                            </section>
+                            {picturePanel}
+                          </div>
+                        )}
+
+                        {jobTab === 'review' && detail.row && (
+                          <div className="review-split">
+                            <form className="panel review-panel" ref={reviewAnchor} onSubmit={saveReview}>
+                              <div className="section-heading">
+                                <span className="section-icon orange"><ClipboardCheck size={20} aria-hidden="true" /></span>
+                                <div><h2>ลงผลตรวจ</h2><p>ช่องที่ยังไม่ได้ตรวจปล่อยว่างไว้ได้</p></div>
+                              </div>
+                              <div className="review-grid">
+                                {REVIEW_FIELDS.map((field) => {
+                                  const sourceValue = detail.row?.cells[HEADERS.findIndex((_, index) => columnName(index + 1) === field.column)];
+                                  const labelId = `review-label-${field.column}`;
+                                  const fromAi = !Object.hasOwn(review, field.column) && Object.hasOwn(detail.automaticReview ?? {}, field.column);
+                                  const value = (fromAi ? detail.automaticReview[field.column] : review[field.column]) ?? '';
+                                  return (
+                                    <label className="field" key={field.column}>
+                                      <span id={labelId}>{columnLabel(field.column, field.label)}</span>
+                                      {field.type === 'binary' ? (
+                                        <select
+                                          aria-labelledby={labelId}
+                                          value={value}
+                                          onChange={(event) => setReview((current) => ({ ...current, [field.column]: event.target.value }))}
+                                        >
+                                          <option value="">ยังไม่ได้ตรวจ</option>
+                                          <option value="1">{field.column === 'W' ? '1 · ส่งช้า' : '1 · มี / ตรง'}</option>
+                                          <option value="0">{field.column === 'W' ? '0 · ส่งทัน' : '0 · ไม่มี / ไม่ตรง'}</option>
+                                        </select>
+                                      ) : (
+                                        <input
+                                          name={field.column}
+                                          autoComplete="off"
+                                          spellCheck={false}
+                                          aria-labelledby={labelId}
+                                          inputMode={field.type === 'number' ? 'decimal' : 'text'}
+                                          maxLength={500}
+                                          value={value}
+                                          onChange={(event) => setReview((current) => ({ ...current, [field.column]: event.target.value }))}
+                                        />
+                                      )}
+                                      {fromAi && <small>จาก AI · ลง Excel อัตโนมัติ</small>}
+                                      {sourceValue !== null && sourceValue !== undefined && sourceValue !== '' && (
+                                        <small>ค่าเดิมใน Excel {formatDate(sourceValue)}</small>
+                                      )}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                              <div className="batch-controls">
+                                {currentQueueIndex >= 0 && currentQueueIndex < jobIdsInQueue.length - 1 ? (
+                                  <>
+                                    <button
+                                      type="submit"
+                                      className="button secondary"
+                                      disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
+                                    >
+                                      <ClipboardCheck size={18} aria-hidden="true" />บันทึกผลตรวจ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button primary"
+                                      disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
+                                      onClick={() => void saveReview(undefined, true)}
+                                    >
+                                      บันทึกและไปงานถัดไป<ChevronRight size={18} aria-hidden="true" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="submit"
+                                    className="button primary"
+                                    disabled={Boolean(busy) || (!changedReview.length && detail.job.state === 'reviewed')}
+                                  >
+                                    <ClipboardCheck size={18} aria-hidden="true" />บันทึกผลตรวจ
+                                  </button>
+                                )}
+                              </div>
+                            </form>
+                            {picturePanel}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </SheetContent>
+                </Sheet>
               </div>
 
               {rejectOpen && detail && (
                 <div
                   className="modal-backdrop"
+                  style={{ pointerEvents: 'auto' }}
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby="reject-modal-title"
