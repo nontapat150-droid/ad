@@ -699,6 +699,19 @@ export function summarizeGemini(job: Pick<Job, 'fields' | 'photoUploadIncomplete
     const outdoorEntries = category === 'l2' && !useUnnamedL3AsL2
       ? candidateEntries.filter(({ photo }) => photo.finding?.l2Location === 'outdoor_pole')
       : [];
+    // Strict outdoor-only rule for L2: never fall back to unknown/indoor meter readings
+    if (category === 'l2' && !useUnnamedL3AsL2 && outdoorEntries.length === 0) {
+      const hasUnconfirmedMeter = activeCopies.some(photo => photo.finding?.l2Location !== 'outdoor_pole');
+      if (hasUnconfirmedMeter) {
+        add('l2', 'uncertain', 'พบมิเตอร์แต่ยืนยันไม่ได้ว่าเป็นจุด L2 ด้านนอก (ใช้เฉพาะค่าที่วัดด้านนอกเท่านั้น)', rankEvidencePhotos(activeCopies));
+      } else {
+        const noMeter = photoData && activeCopies.every(photo =>
+          photo.finding?.[field] == null && !photo.categories.includes('unknown'));
+        add(category, noMeter ? 'missing' : 'uncertain',
+          noMeter ? 'พบรูปจุดวัด แต่ไม่พบค่าที่วัด' : 'อ่านค่า dBm จากรูปไม่ชัด', rankEvidencePhotos(activeCopies));
+      }
+      continue;
+    }
     const rawEntries = outdoorEntries.length ? outdoorEntries : candidateEntries;
     const values = distinct(rawEntries.map(entry => entry.value));
     const rankOptical = (items: ClassifiedPhoto[], chosen?: number) =>

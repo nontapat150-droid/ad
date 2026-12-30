@@ -695,6 +695,33 @@ test('analyzeGeminiImages wraps every image with [START IMAGE SLOT k OF N] and [
   assert.ok(texts.includes('[END IMAGE SLOT 2]'));
 });
 
+test('outdoor-only L2 rule rejects indoor and unknown meter locations and keeps outdoor_pole', () => {
+  const base = {
+    slot: 1, quality: 'clear', confidence: 0.95, reviewReason: null, categories: ['l2'],
+    nonCode: null, l3Dbm: null, approved: null, cableMeters: null, entryFee: null, serials: [],
+  };
+  const outdoor = geminiMod.normalizeGeminiFinding({ ...base, l2Location: 'outdoor_pole', l2Dbm: -18.23 });
+  assert.equal(outdoor.l2Dbm, -18.23);
+  assert.deepEqual(outdoor.categories, ['l2']);
+
+  const unknownLoc = geminiMod.normalizeGeminiFinding({ ...base, l2Location: 'unknown', l2Dbm: -19.5 });
+  assert.equal(unknownLoc.l2Dbm, null);
+
+  const indoor = geminiMod.normalizeGeminiFinding({ ...base, l2Location: 'indoor', l2Dbm: -17.1 });
+  assert.equal(indoor.l2Dbm, null);
+  assert.ok(!indoor.categories.includes('l2'));
+
+  // summarizeGemini must NOT fill suggestions.U when only unknown/indoor meter photos exist
+  const res = aiReviewMod.summarizeGemini(
+    { photoOnly: true, fields: {}, photoUploadIncomplete: false },
+    [{ id: 'p1', state: 'ready', category: 'other' }],
+    [{ ...base, l2Location: 'unknown', l2Dbm: -19.5 }],
+  );
+  assert.equal(res.suggestions.U, undefined);
+  const l2Check = res.checks.find((c) => c.category === 'l2');
+  assert.equal(l2Check?.status, 'uncertain');
+});
+
 test('auto-promotes lastHealthyModel to front of rotation and clears cooldown on recovery', async () => {
   geminiMod.resetModelHealthCache();
   const img = { slot: 1, mime: 'image/jpeg', bytes: Buffer.from([1, 2, 3]) };
